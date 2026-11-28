@@ -88,28 +88,43 @@ class SettingsScreen:
             ("alt11", _("ALT11 — fake + multisplit (резерв)")),
         ):
             self.youtube_combo.append(profile_id, text)
-        self.youtube_status = common.label("")
+        self.youtube_status = common.label("", wrap=True)
+        self.youtube_status.set_max_width_chars(1)
+        self.youtube_status.set_hexpand(True)
+        self.youtube_status.set_selectable(True)
         self.youtube_button = common.button(
             _("Применить YouTube"), lambda _: self.apply_youtube()
         )
         self.youtube_check_button = common.button(
             _("Проверить видео"), lambda _: self.check_youtube_video()
         )
-        yt_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        common.pack(yt_buttons, self.youtube_button)
-        common.pack(yt_buttons, self.youtube_check_button)
+        self.youtube_test_button = common.button(
+            _("Сравнить ALT9/ALT11"), lambda _: self.test_youtube_profiles()
+        )
+        yt_buttons = Gtk.FlowBox()
+        yt_buttons.set_selection_mode(Gtk.SelectionMode.NONE)
+        yt_buttons.set_max_children_per_line(10)
+        yt_buttons.set_min_children_per_line(1)
+        yt_buttons.set_column_spacing(6)
+        yt_buttons.set_row_spacing(6)
+        yt_buttons.set_halign(Gtk.Align.FILL)
+        yt_buttons.set_hexpand(True)
+        yt_buttons.add(self.youtube_button)
+        yt_buttons.add(self.youtube_check_button)
+        yt_buttons.add(self.youtube_test_button)
         attach(9, self.youtube_combo, _("Профиль YouTube:"))
-        self.grid.attach(yt_buttons, 2, 9, 1, 1)
-        self.grid.attach(self.youtube_status, 1, 10, 2, 1)
+        self.grid.attach(yt_buttons, 1, 10, 2, 1)
+        self.grid.attach(self.youtube_status, 1, 11, 2, 1)
         self.youtube_hint = common.label(
             _(
                 "Проверка идёт по текущему применённому профилю. "
                 "Чтобы проверить выбранный в списке: нажмите «Применить YouTube», "
-                "затем «Проверить видео»."
+                "затем «Проверить видео». «Сравнить ALT9/ALT11» временно применяет "
+                "оба профиля, проверяет реальное видео и возвращает исходный профиль."
             ),
             wrap=True,
         )
-        self.grid.attach(self.youtube_hint, 1, 11, 2, 1)
+        self.grid.attach(self.youtube_hint, 1, 12, 2, 1)
 
         # Показываем последствия выбора сразу, не дожидаясь «Сохранить».
         self.mode_combo.connect("changed", self._on_mode_changed)
@@ -245,6 +260,9 @@ class SettingsScreen:
                 common.message(self.app, _("Неожиданный ответ проверки видео"))
                 return
             detail = str(probe.get("detail") or "")
+            checked_at = str(probe.get("checked_at") or "")
+            if checked_at:
+                detail = f"[{checked_at}] {detail}".strip()
             if probe.get("ok"):
                 common.toast(self.app, _("Видео: OK"))
                 self.youtube_status.set_text(detail)
@@ -255,6 +273,85 @@ class SettingsScreen:
             self.youtube_check_button.set_sensitive(True)
             self.youtube_check_button.set_label(_("Проверить видео"))
             common.message(self.app, _("Ошибка проверки видео: {err}").format(err=exc))
+
+        from ..worker import run_in_thread
+
+        run_in_thread(job, on_done=done, on_error=failed)
+
+    def test_youtube_profiles(self) -> None:
+        dialog = Gtk.MessageDialog(
+            transient_for=self.app.window,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.OK_CANCEL,
+            text=_("Сравнить ALT9 и ALT11 по реальному видео?"),
+        )
+        dialog.format_secondary_text(
+            _(
+                "LinFix временно применит ALT9, перезапустит zapret2, проверит "
+                "реальный видеопоток, затем повторит для ALT11 и вернёт исходный "
+                "профиль. Это займёт около минуты. Сохранить лучший профиль "
+                "после сравнения?"
+            )
+        )
+        dialog.add_button(_("Сравнить и оставить лучший"), Gtk.ResponseType.YES)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        response = dialog.run()
+        dialog.destroy()
+        if response == Gtk.ResponseType.CANCEL:
+            return
+        apply_best = response == Gtk.ResponseType.YES
+
+        self.youtube_test_button.set_sensitive(False)
+        self.youtube_test_button.set_label(_("⏳ Сравниваю…"))
+
+        def job():
+            return api.test_youtube_profiles(apply_best=apply_best)
+
+        def done(result) -> None:
+            self.youtube_test_button.set_sensitive(True)
+            self.youtube_test_button.set_label(_("Сравнить ALT9/ALT11"))
+            code, payload = result if isinstance(result, tuple) else (1, {})
+            if not isinstance(payload, dict):
+                common.message(self.app, _("Неожиданный ответ сравнения профилей"))
+                return
+            lines = []
+            checked_at = ""
+            for item in list(payload.get("results") or []):
+                probe = dict(item.get("probe") or {})
+                if not checked_at and probe.get("checked_at"):
+                    checked_at = str(probe.get("checked_at"))
+                mark = "OK" if item.get("ok") else "FAIL"
+                speed = probe.get("speed_kbps")
+                speed_text = f", {float(speed):.0f} кбит/с" if speed else ""
+                first = probe.get("first_byte_ms")
+                first_text = f", первый байт {first} мс" if first is not None else ""
+                lines.append(
+                    f"{item.get('profile')}: {mark}{first_text}{speed_text}\n{item.get('detail') or ''}"
+                )
+            if checked_at:
+                lines.insert(0, _("Время проверки: {when}").format(when=checked_at))
+                lines.insert(1, "")
+            best = payload.get("best_profile")
+            lines.append("")
+            lines.append(_("Лучший профиль: {profile}").format(profile=best or _("нет рабочего")))
+            lines.append(
+                _("Итоговый профиль: {profile}").format(profile=payload.get("final_profile") or "—")
+            )
+            if payload.get("error"):
+                lines.append(_("Ошибка: {err}").format(err=payload["error"]))
+            text = "\n".join(lines).strip()
+            if code == 0 and best:
+                common.message(self.app, text)
+            else:
+                common.message(self.app, text or _("Сравнение не удалось"))
+            self._load_youtube()
+
+        def failed(exc: Exception) -> None:
+            self.youtube_test_button.set_sensitive(True)
+            self.youtube_test_button.set_label(_("Сравнить ALT9/ALT11"))
+            common.message(self.app, _("Ошибка сравнения профилей: {err}").format(err=exc))
+            self._load_youtube()
 
         from ..worker import run_in_thread
 

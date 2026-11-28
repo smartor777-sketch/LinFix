@@ -878,6 +878,32 @@ def check_youtube_video(
     return videocheck.probe_report(timeout=timeout)
 
 
+def test_youtube_profiles(
+    *,
+    timeout: float = videocheck.DEFAULT_TIMEOUT,
+    apply_best: bool = False,
+) -> tuple[int, dict[str, object]]:
+    """Сравнить ALT9/ALT11 реальной видео-проверкой (root через helper)."""
+
+    try:
+        code, payload = util.run_helper(
+            "youtube.test",
+            [
+                "--profiles",
+                "alt9,alt11",
+                "--timeout",
+                str(timeout),
+                *(["--apply-best"] if apply_best else []),
+            ],
+            timeout=max(180, int(timeout * 8) + 120),
+        )
+    except util.NetfixError as exc:
+        return EXIT_NO_RIGHTS, {"ok": False, "error": str(exc)}
+    except util.CommandError as exc:
+        return EXIT_ERROR, {"ok": False, "error": f"youtube.test: {exc}"}
+    return code, payload
+
+
 def update_domains(
     cfg: Config, *, offline: bool = False, force: bool = False
 ) -> tuple[int, dict[str, object]]:

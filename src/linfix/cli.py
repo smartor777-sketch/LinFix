@@ -1299,7 +1299,9 @@ def cmd_youtube(args: argparse.Namespace) -> int:
             print(json.dumps(probe, ensure_ascii=False, indent=2))
         else:
             status = "OK" if probe.get("ok") else "FAIL"
-            print(f"YouTube video: {status}")
+            checked_at = probe.get("checked_at")
+            when = f" [{checked_at}]" if checked_at else ""
+            print(f"YouTube video: {status}{when}")
             print(str(probe.get("detail") or ""))
             host = probe.get("stream_host")
             if host:
@@ -1310,6 +1312,46 @@ def cmd_youtube(args: argparse.Namespace) -> int:
                     extra += f", {float(probe['speed_kbps']):.0f} кбит/с"
                 print(extra)
         return EXIT_OK if probe.get("ok") else EXIT_CHECK_FAILED
+
+    if args.youtube_command == "test":
+        timeout = float(getattr(args, "timeout", videocheck.DEFAULT_TIMEOUT))
+        apply_best = bool(getattr(args, "apply_best", False))
+        code, payload = api.test_youtube_profiles(timeout=timeout, apply_best=apply_best)
+        if getattr(args, "json", False):
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            results = list(payload.get("results") or [])
+            checked_at = ""
+            for item in results:
+                value = dict(item.get("probe") or {}).get("checked_at")
+                if value:
+                    checked_at = str(value)
+                    break
+            when = f" [{checked_at}]" if checked_at else ""
+            print(f"Сравнение YouTube-профилей (реальный видеопоток){when}:")
+            for item in results:
+                probe = dict(item.get("probe") or {})
+                mark = "OK" if item.get("ok") else "FAIL"
+                speed = probe.get("speed_kbps")
+                speed_text = f", {float(speed):.0f} кбит/с" if speed else ""
+                first = probe.get("first_byte_ms")
+                first_text = f", первый байт {first} мс" if first is not None else ""
+                print(
+                    f"- {item.get('profile')}: {mark}{first_text}{speed_text} — {item.get('detail') or ''}"
+                )
+            best = payload.get("best_profile")
+            if best:
+                print(f"Лучший: {best}")
+            else:
+                print("Лучший: нет рабочего профиля")
+            print(f"Итоговый профиль: {payload.get('final_profile')}")
+            if payload.get("error"):
+                print(f"Ошибка: {payload['error']}", file=sys.stderr)
+        if code != EXIT_OK:
+            return code
+        if not any(bool(item.get("ok")) for item in payload.get("results") or []):
+            return EXIT_CHECK_FAILED
+        return EXIT_OK
 
     profile = "on" if args.youtube_command == "on" else args.youtube_command
     try:
@@ -1471,6 +1513,19 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=videocheck.DEFAULT_TIMEOUT,
         help="таймаут проверки, секунды",
+    )
+    p_yt_test = youtube_sub.add_parser("test", help="сравнить ALT9 и ALT11 по реальному видео")
+    p_yt_test.add_argument("--json", action="store_true", help="JSON для GUI")
+    p_yt_test.add_argument(
+        "--timeout",
+        type=float,
+        default=videocheck.DEFAULT_TIMEOUT,
+        help="таймаут проверки каждого профиля, секунды",
+    )
+    p_yt_test.add_argument(
+        "--apply-best",
+        action="store_true",
+        help="оставить лучший профиль после сравнения",
     )
     youtube_sub.add_parser("alt9", help="hostfakesplit + ts (рекомендуемый)")
     youtube_sub.add_parser("alt11", help="fake ClientHello + multisplit (резерв)")

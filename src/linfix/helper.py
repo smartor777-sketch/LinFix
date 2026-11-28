@@ -68,6 +68,7 @@ ALLOWED_ACTIONS = {
     "youtube.enable",
     "youtube.disable",
     "youtube.ensure",
+    "youtube.test",
 }
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -974,6 +975,98 @@ def action_youtube_ensure(
     return (0 if result.get("ok") else 5), result
 
 
+def action_youtube_test(
+    args: argparse.Namespace,
+) -> tuple[int, dict[str, object]]:
+    """Сравнить YouTube-профили реальной проверкой видео с откатом."""
+
+    from . import videocheck, youtube
+
+    raw = str(getattr(args, "profiles", "") or "alt9,alt11")
+    profiles = [item.strip().lower() for item in raw.split(",") if item.strip()]
+    if not profiles:
+        profiles = ["alt9", "alt11"]
+    for profile in profiles:
+        if profile not in youtube.PROFILES:
+            return 2, {"ok": False, "error": f"неизвестный профиль: {profile}"}
+
+    timeout = float(getattr(args, "timeout", videocheck.DEFAULT_TIMEOUT) or videocheck.DEFAULT_TIMEOUT)
+    apply_best = bool(getattr(args, "apply_best", False))
+    original = youtube.current_profile()
+    results: list[dict[str, object]] = []
+    error: str | None = None
+
+    def _score(probe: dict[str, object]) -> tuple[int, float, int]:
+        ok = 1 if probe.get("ok") else 0
+        speed = float(probe.get("speed_kbps") or 0.0)
+        first = probe.get("first_byte_ms")
+        first_ms = int(first) if isinstance(first, (int, float)) else 10**9
+        return (ok, speed, -first_ms)
+
+    try:
+        for profile in profiles:
+            try:
+                applied = youtube.set_profile(profile, restart=True)
+            except youtube.YouTubeError as exc:
+                results.append(
+                    {
+                        "profile": profile,
+                        "ok": False,
+                        "status": "apply_error",
+                        "detail": str(exc),
+                        "probe": None,
+                        "applied": False,
+                    }
+                )
+                continue
+            probe = videocheck.probe_report(timeout=timeout)
+            item = {
+                "profile": profile,
+                "ok": bool(probe.get("ok")),
+                "status": str(probe.get("status") or ""),
+                "detail": str(probe.get("detail") or ""),
+                "probe": probe,
+                "applied": bool(applied.get("ok")),
+                "restarted": bool(applied.get("restarted")),
+            }
+            results.append(item)
+    except Exception as exc:  # noqa: BLE001
+        error = str(exc)
+    finally:
+        final_profile = original
+        best = None
+        if results:
+            ranked = sorted(results, key=lambda item: _score(item.get("probe") or {}), reverse=True)
+            candidate = ranked[0]
+            if candidate.get("ok"):
+                best = candidate
+        if apply_best and best is not None:
+            final_profile = str(best["profile"])
+        try:
+            youtube.set_profile(final_profile, restart=True)
+        except Exception as exc:  # noqa: BLE001
+            restore_error = f"не удалось вернуть профиль {final_profile}: {exc}"
+            error = f"{error}; {restore_error}" if error else restore_error
+
+    best_profile = None
+    if results:
+        ranked = sorted(results, key=lambda item: _score(item.get("probe") or {}), reverse=True)
+        if ranked[0].get("ok"):
+            best_profile = str(ranked[0]["profile"])
+
+    payload = {
+        "ok": error is None,
+        "original_profile": original,
+        "final_profile": youtube.current_profile(),
+        "apply_best": apply_best,
+        "best_profile": best_profile,
+        "results": results,
+    }
+    if error:
+        payload["error"] = error
+    return (0 if error is None else 5), payload
+
+
 def action_net_clear_ipv6_blackholes(
     args: argparse.Namespace,
 ) -> tuple[int, dict[str, object]]:
@@ -1392,6 +1485,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="обновить существующую установку zapret (исходники и бинарники)",
     )
     parser.add_argument("--profile", default="", help="профиль YouTube: alt9 | alt11 | off")
+    parser.add_argument("--profiles", default="alt9,alt11", help="профили для youtube.test")
+    parser.add_argument("--apply-best", action="store_true", help="оставить лучший профиль после youtube.test")
     parser.add_argument("--asset", default="", help="имя релизного архива zapret2")
     parser.add_argument("--asset-url", default="", help="прямая ссылка на архив")
     parser.add_argument("--zapret-version", default="", help="версия zapret2 для записи")
@@ -1501,6 +1596,8 @@ def main(argv: list[str] | None = None) -> int:
             code, payload = action_youtube_set(args, enabled=False)
         elif args.action == "youtube.ensure":
             code, payload = action_youtube_ensure(args)
+        elif args.action == "youtube.test":
+            code, payload = action_youtube_test(args)
         elif args.action == "zapret.set_enabled":
             code, payload = action_zapret_set_enabled(args)
         elif args.action == "zapret.install_easy":

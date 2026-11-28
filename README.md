@@ -64,7 +64,7 @@
     Zapret на время замеров останавливается и включается обратно, в том числе
     при отмене.
 - **Настройки** — порт, хост, verbose, размер лога, режим TgWsProxy
-  (трей/CLI), guard, автозапуск, профиль YouTube с проверкой видео,
+  (трей/CLI), guard, автозапуск, профиль YouTube с проверкой/сравнением видео,
   управление службами, ссылка `tg://proxy`.
 - **Логи** — journalctl обеих служб + хвост `proxy.log`; поиск, «Обновить»
   и **«Копировать»** (в буфер попадает то, что видно, с учётом фильтра).
@@ -347,7 +347,7 @@ linfix guard on|off   # переключить
 ### Из .deb
 
 ```bash
-sudo apt install ./linfix_0.6.29_all.deb
+sudo apt install ./linfix_0.6.30_all.deb
 ```
 
 Затем запустите **LinFix** из меню (или `linfix-gui`), откройте
@@ -447,9 +447,12 @@ sudo linfix net cleanup        # убрать их
 ALT11 или «Выключен» и нажмите «Применить YouTube». То же самое из CLI:
 
 ```bash
+linfix youtube status  # выбранный профиль, конфиг, состояние zapret2
+linfix youtube check   # реальная проверка видеопотока (128 КБ)
+linfix youtube test    # сравнить ALT9/ALT11 реальным видео
+linfix youtube test --apply-best  # оставить лучший профиль
 linfix youtube alt9    # hostfakesplit + ts (рекомендуется)
 linfix youtube alt11   # fake + multisplit (резерв)
-linfix youtube status  # выбранный профиль, конфиг, состояние zapret2
 linfix youtube off     # убрать правило из конфига
 ```
 

@@ -15,6 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 
 DEFAULT_VIDEO_ID = "jNQXAC9IVRw"  # короткое публичное видео, стабильный ID
 CHUNK_BYTES = 131072
@@ -46,6 +47,7 @@ class VideoProbe:
     video_id: str
     status: str
     detail: str
+    checked_at: str | None = None
     player_url: str | None = None
     stream_host: str | None = None
     http_status: int | None = None
@@ -254,6 +256,8 @@ def probe_video(
 ) -> VideoProbe:
     """Проверить, реально ли отдаётся видеопоток YouTube."""
 
+    checked_at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
     last_error = "не удалось получить ссылку на поток"
     player_used: str | None = None
     player_response: dict[str, object] | None = None
@@ -272,6 +276,7 @@ def probe_video(
             video_id=video_id,
             status="player_error",
             detail=f"Не удалось получить ссылку на видео: {last_error}",
+            checked_at=checked_at,
         )
 
     status = playability_status(player_response)
@@ -285,6 +290,7 @@ def probe_video(
             video_id=video_id,
             status="no_stream" if status == "OK" else "playability",
             detail=detail,
+            checked_at=checked_at,
             player_url=player_used,
         )
 
@@ -299,6 +305,7 @@ def probe_video(
                 f"Видео поток отдаётся: {host}, {primary['bytes_received']} байт, "
                 f"первый байт {primary['first_byte_ms']} мс, {primary['speed_kbps']:.0f} кбит/с"
             ),
+            checked_at=checked_at,
             player_url=player_used,
             stream_host=host,
             http_status=primary["status"],
@@ -321,6 +328,7 @@ def probe_video(
                     f"Основной узел не отдал видео ({host}: {primary['error']}), "
                     f"запасной узел работает: {fallback_host}, {fallback['speed_kbps']:.0f} кбит/с"
                 ),
+                checked_at=checked_at,
                 player_url=player_used,
                 stream_host=fallback_host,
                 http_status=fallback["status"],
@@ -342,6 +350,7 @@ def probe_video(
         video_id=video_id,
         status="stream_error",
         detail=f"Видео поток не загрузился: {last_error}",
+        checked_at=checked_at,
         player_url=player_used,
         stream_host=host,
         http_status=primary["status"],

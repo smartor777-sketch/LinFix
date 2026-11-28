@@ -158,6 +158,7 @@ class YouTubeProfileTests(unittest.TestCase):
 
     def test_helper_and_api(self) -> None:
         self.assertIn("youtube.set_profile", helper.ALLOWED_ACTIONS)
+        self.assertIn("youtube.test", helper.ALLOWED_ACTIONS)
         args = mock.Mock(profile="alt11")
         with mock.patch.object(youtube, "set_profile", return_value={"ok": True, "profile": "alt11"}) as call:
             code, payload = helper.action_youtube_profile(args)
@@ -170,11 +171,47 @@ class YouTubeProfileTests(unittest.TestCase):
         self.assertEqual(code, 0)
         call.assert_called_once_with("youtube.set_profile", ["--profile", "alt11"], timeout=120)
 
+        with mock.patch.object(api.util, "run_helper", return_value=(0, {"ok": True, "best_profile": "alt9"})) as call:
+            code, result = api.test_youtube_profiles(timeout=7, apply_best=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["best_profile"], "alt9")
+        call.assert_called_once_with(
+            "youtube.test",
+            ["--profiles", "alt9,alt11", "--timeout", "7", "--apply-best"],
+            timeout=180,
+        )
+
     def test_cli_accepts_profiles(self) -> None:
         parser = cli.build_parser()
         for name in ("alt9", "alt11", "off"):
             args = parser.parse_args(["youtube", name])
             self.assertEqual(args.youtube_command, name)
+        args = parser.parse_args(["youtube", "test", "--apply-best", "--timeout", "9"])
+        self.assertEqual(args.youtube_command, "test")
+        self.assertTrue(args.apply_best)
+        self.assertEqual(args.timeout, 9.0)
+
+
+    def test_helper_youtube_test_picks_best_and_restores(self) -> None:
+        args = mock.Mock(profiles="alt9,alt11", timeout=5.0, apply_best=False)
+        probes = {
+            "alt9": {"ok": True, "status": "ok", "detail": "a", "speed_kbps": 100.0, "first_byte_ms": 50},
+            "alt11": {"ok": True, "status": "ok", "detail": "b", "speed_kbps": 200.0, "first_byte_ms": 40},
+        }
+        current = ["alt9"]
+
+        def fake_set(profile, restart=True):  # noqa: ARG001
+            current[0] = profile
+            return {"ok": True, "profile": profile, "restarted": True}
+
+        with mock.patch.object(youtube, "current_profile", side_effect=["off", "alt11"]), \
+             mock.patch.object(youtube, "set_profile", side_effect=fake_set) as set_call, \
+             mock.patch("linfix.videocheck.probe_report", side_effect=lambda timeout=0: dict(probes[current[0]])):
+            code, payload = helper.action_youtube_test(args)
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["best_profile"], "alt11")
+        self.assertEqual(payload["final_profile"], "alt11")
+        self.assertEqual([c.args[0] for c in set_call.call_args_list], ["alt9", "alt11", "off"])
 
 
 if __name__ == "__main__":
