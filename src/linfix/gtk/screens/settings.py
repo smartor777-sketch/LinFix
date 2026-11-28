@@ -51,10 +51,9 @@ class SettingsScreen:
         attach(2, self.verbose_switch, _("Логирование verbose"))
         attach(3, self.log_max_entry, _("Размер лога, МБ:"))
         attach(4, self.mode_combo, _("Режим TgWsProxy:"))
-        attach(5, self.font_size_combo, _("Размер шрифта интерфейса:"))
         # Статус работающего режима — сразу под выбором режима.
         self.mode_status = common.label("", css_class="card-title")
-        self.grid.attach(self.mode_status, 1, 6, 2, 1)
+        self.grid.attach(self.mode_status, 1, 5, 2, 1)
 
         # Guard: подсказка по кнопке «❓» прямо рядом с подписью.
         guard_label_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -81,10 +80,10 @@ class SettingsScreen:
         info_box.show_all()
         self.guard_info_button.connect("clicked", self._show_guard_info)
         guard_label_box.pack_start(self.guard_info_button, False, False, 0)
-        self.grid.attach(guard_label_box, 0, 7, 1, 1)
-        self.grid.attach(self.guard_switch, 1, 7, 1, 1)
+        self.grid.attach(guard_label_box, 0, 6, 1, 1)
+        self.grid.attach(self.guard_switch, 1, 6, 1, 1)
 
-        attach(8, self.tgws_watchdog_switch, _("Watchdog Telegram-прокси"))
+        attach(7, self.tgws_watchdog_switch, _("Watchdog Telegram-прокси"))
         self.tgws_watchdog_hint = common.label(
             _(
                 "Если TgWsProxy завис или перестал отвечать, Guard проверяет "
@@ -94,10 +93,10 @@ class SettingsScreen:
             ),
             wrap=True,
         )
-        self.grid.attach(self.tgws_watchdog_hint, 1, 9, 2, 1)
+        self.grid.attach(self.tgws_watchdog_hint, 1, 8, 2, 1)
 
-        attach(10, self.autostart_switch, _("Автозапуск TgWsProxy"))
-        attach(11, self.zapret2_switch, _("Автозапуск Zapret2"))
+        attach(9, self.autostart_switch, _("Автозапуск TgWsProxy"))
+        attach(10, self.zapret2_switch, _("Автозапуск Zapret2"))
 
         # Профиль YouTube — отдельный переключатель ALT9/ALT11. Меняем только
         # по кнопке: переключение перезапускает zapret2.
@@ -132,9 +131,9 @@ class SettingsScreen:
         yt_buttons.add(self.youtube_button)
         yt_buttons.add(self.youtube_check_button)
         yt_buttons.add(self.youtube_test_button)
-        attach(12, self.youtube_combo, _("Профиль YouTube:"))
-        self.grid.attach(yt_buttons, 1, 13, 2, 1)
-        self.grid.attach(self.youtube_status, 1, 14, 2, 1)
+        attach(11, self.youtube_combo, _("Профиль YouTube:"))
+        self.grid.attach(yt_buttons, 1, 12, 2, 1)
+        self.grid.attach(self.youtube_status, 1, 13, 2, 1)
         self.youtube_hint = common.label(
             _(
                 "Проверка идёт по текущему применённому профилю. "
@@ -144,7 +143,7 @@ class SettingsScreen:
             ),
             wrap=True,
         )
-        self.grid.attach(self.youtube_hint, 1, 15, 2, 1)
+        self.grid.attach(self.youtube_hint, 1, 14, 2, 1)
 
         # Показываем последствия выбора сразу, не дожидаясь «Сохранить».
         self.mode_combo.connect("changed", self._on_mode_changed)
@@ -183,12 +182,21 @@ class SettingsScreen:
 
         # Telegram: ссылка (перенесена из «Статус»).
         self.link_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=12)
+        self.link_label = Gtk.Label(label=_("Скопировать ссылку прокси MTPROTO Telegram"), halign=Gtk.Align.START)
+        self.link_box.pack_start(self.link_label, False, False, 0)
         self.link_entry = common.entry()
         self.link_entry.set_editable(False)
         self.link_entry.set_placeholder_text(_("tg://proxy?server=127.0.0.1&port=1080&secret=dd…"))
         common.pack_expand(self.link_box, self.link_entry)
-        common.pack(self.link_box, common.button(_("Копировать ссылку"), lambda _: self.copy_link()))
+        common.pack(self.link_box, common.button(_("Копировать"), lambda _: self.copy_link()))
         common.pack(self.box, self.link_box)
+
+        self.font_size_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, margin_top=12)
+        self.font_size_box.pack_start(
+            Gtk.Label(label=_("Размер шрифта интерфейса:"), halign=Gtk.Align.START), False, False, 0
+        )
+        self.font_size_box.pack_start(self.font_size_combo, False, False, 0)
+        self.box.pack_start(self.font_size_box, False, False, 0)
 
         self.save_button = common.button(_("Сохранить"), lambda _: self.save(), css_class="save-button")
         self.save_button.set_halign(Gtk.Align.CENTER)
