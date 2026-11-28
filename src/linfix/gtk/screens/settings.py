@@ -32,6 +32,10 @@ class SettingsScreen:
         self.mode_combo = Gtk.ComboBoxText()
         self.mode_combo.append(tgws.MODE_TRAY, _("Трей (нужен X11)"))
         self.mode_combo.append(tgws.MODE_CLI, _("CLI (без графики)"))
+        self.font_size_combo = Gtk.ComboBoxText()
+        self.font_size_combo.append("0", _("Системный"))
+        for size in range(9, 25):
+            self.font_size_combo.append(str(size), str(size))
         self.verbose_switch = common.switch(False)
         self.guard_switch = common.switch(False)
         self.tgws_watchdog_switch = common.switch(False)
@@ -47,9 +51,10 @@ class SettingsScreen:
         attach(2, self.verbose_switch, _("Логирование verbose"))
         attach(3, self.log_max_entry, _("Размер лога, МБ:"))
         attach(4, self.mode_combo, _("Режим TgWsProxy:"))
+        attach(5, self.font_size_combo, _("Размер шрифта интерфейса:"))
         # Статус работающего режима — сразу под выбором режима.
         self.mode_status = common.label("", css_class="card-title")
-        self.grid.attach(self.mode_status, 1, 5, 2, 1)
+        self.grid.attach(self.mode_status, 1, 6, 2, 1)
 
         # Guard: подсказка по кнопке «❓» прямо рядом с подписью.
         guard_label_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -76,10 +81,10 @@ class SettingsScreen:
         info_box.show_all()
         self.guard_info_button.connect("clicked", self._show_guard_info)
         guard_label_box.pack_start(self.guard_info_button, False, False, 0)
-        self.grid.attach(guard_label_box, 0, 6, 1, 1)
-        self.grid.attach(self.guard_switch, 1, 6, 1, 1)
+        self.grid.attach(guard_label_box, 0, 7, 1, 1)
+        self.grid.attach(self.guard_switch, 1, 7, 1, 1)
 
-        attach(7, self.tgws_watchdog_switch, _("Watchdog Telegram-прокси"))
+        attach(8, self.tgws_watchdog_switch, _("Watchdog Telegram-прокси"))
         self.tgws_watchdog_hint = common.label(
             _(
                 "Если TgWsProxy завис или перестал отвечать, Guard проверяет "
@@ -89,10 +94,10 @@ class SettingsScreen:
             ),
             wrap=True,
         )
-        self.grid.attach(self.tgws_watchdog_hint, 1, 8, 2, 1)
+        self.grid.attach(self.tgws_watchdog_hint, 1, 9, 2, 1)
 
-        attach(9, self.autostart_switch, _("Автозапуск TgWsProxy"))
-        attach(10, self.zapret2_switch, _("Автозапуск Zapret2"))
+        attach(10, self.autostart_switch, _("Автозапуск TgWsProxy"))
+        attach(11, self.zapret2_switch, _("Автозапуск Zapret2"))
 
         # Профиль YouTube — отдельный переключатель ALT9/ALT11. Меняем только
         # по кнопке: переключение перезапускает zapret2.
@@ -127,9 +132,9 @@ class SettingsScreen:
         yt_buttons.add(self.youtube_button)
         yt_buttons.add(self.youtube_check_button)
         yt_buttons.add(self.youtube_test_button)
-        attach(11, self.youtube_combo, _("Профиль YouTube:"))
-        self.grid.attach(yt_buttons, 1, 12, 2, 1)
-        self.grid.attach(self.youtube_status, 1, 13, 2, 1)
+        attach(12, self.youtube_combo, _("Профиль YouTube:"))
+        self.grid.attach(yt_buttons, 1, 13, 2, 1)
+        self.grid.attach(self.youtube_status, 1, 14, 2, 1)
         self.youtube_hint = common.label(
             _(
                 "Проверка идёт по текущему применённому профилю. "
@@ -139,7 +144,7 @@ class SettingsScreen:
             ),
             wrap=True,
         )
-        self.grid.attach(self.youtube_hint, 1, 14, 2, 1)
+        self.grid.attach(self.youtube_hint, 1, 15, 2, 1)
 
         # Показываем последствия выбора сразу, не дожидаясь «Сохранить».
         self.mode_combo.connect("changed", self._on_mode_changed)
@@ -437,6 +442,9 @@ class SettingsScreen:
         self.host_entry.set_text(str(data.get("host", "127.0.0.1")))
         self.verbose_switch.set_active(bool(data.get("verbose", False)))
         self.log_max_entry.set_text(str(data.get("log_max_mb", 5)))
+        font_size = str(getattr(self.app.cfg.general, "ui_font_size", 0) or 0)
+        if not self.font_size_combo.set_active_id(font_size):
+            self.font_size_combo.set_active_id("0")
         mode = tgws.detect_mode(path)
         self.mode_combo.set_active_id(str(mode))
         self._saved_mode = str(mode)
@@ -547,6 +555,14 @@ class SettingsScreen:
             common.message(self.app, _("Некорректный размер лога"))
             return
 
+        try:
+            ui_font_size = int(self.font_size_combo.get_active_id() or "0")
+        except ValueError:
+            ui_font_size = 0
+        if ui_font_size != 0 and (ui_font_size < 9 or ui_font_size > 24):
+            common.message(self.app, _("Некорректный размер шрифта"))
+            return
+
         code, payload = api.set_tgws_config(changes)
         if payload.get("ok") is False:
             common.message(self.app, str(payload.get("error", _("Ошибка"))))
@@ -572,6 +588,19 @@ class SettingsScreen:
         code, payload = api.set_tgws_watchdog(watchdog_enabled)
         if code != api.EXIT_OK or not payload.get("ok", True):
             common.message(self.app, str(payload.get("error", _("Ошибка переключения watchdog"))))
+        current_font = int(getattr(self.app.cfg.general, "ui_font_size", 0) or 0)
+        if ui_font_size != current_font:
+            code, payload = api.set_ui_font_size(ui_font_size)
+            if code != api.EXIT_OK or not payload.get("ok", True):
+                common.message(self.app, str(payload.get("error", _("Ошибка сохранения размера шрифта"))))
+            else:
+                from ..window import apply_ui_font_size
+                from ...config import load_config
+                apply_ui_font_size(ui_font_size)
+                try:
+                    self.app.cfg = load_config()
+                except Exception:
+                    pass
         api.enable_autostart(self.app.cfg, start=False)
 
         completed = util.run(["systemctl", "is-enabled", "zapret2"], check=False, timeout=10)

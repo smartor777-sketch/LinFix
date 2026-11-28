@@ -14,7 +14,7 @@ from .i18n import _, install
 from .icons import tray_icon_path
 from .tray import Tray
 from .worker import run_in_thread
-from .window import NetFixWindow
+from .window import NetFixWindow, apply_ui_font_size
 
 
 class NetFixApp(Gtk.Application):
@@ -28,6 +28,7 @@ class NetFixApp(Gtk.Application):
 
     def do_activate(self) -> None:
         if self.window is None:
+            apply_ui_font_size(getattr(self.cfg.general, "ui_font_size", 0))
             self.window = NetFixWindow(self)
         if self.tray is None:
             self.tray = Tray(self, tray_icon_path("ok"), tooltip="LinFix")

@@ -432,6 +432,18 @@ def set_tgws_watchdog(enabled: bool) -> tuple[int, dict[str, object]]:
         return EXIT_NO_RIGHTS, {"ok": False, "error": str(exc)}
 
 
+def set_ui_font_size(size: int) -> tuple[int, dict[str, object]]:
+    """Сохранить размер шрифта интерфейса в [general] ui_font_size."""
+
+    try:
+        return util.run_helper(
+            "config.general",
+            ["--key", "ui_font_size", "--value", str(size), "--config", str(DEFAULT_CONFIG_PATH)],
+        )
+    except util.NetfixError as exc:
+        return EXIT_NO_RIGHTS, {"ok": False, "error": str(exc)}
+
+
 def connect_telegram(cfg: Config) -> str | None:
     """Ссылка для Telegram (tg://proxy)."""
 

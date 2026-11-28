@@ -24,6 +24,7 @@ from .config import (
     DEFAULT_MARKER,
     ConfigError,
     load_config,
+    set_general_setting,
     set_guard_enabled,
     set_guard_setting,
 )
@@ -44,6 +45,7 @@ ALLOWED_SERVICES = {"zapret", "zapret2"}
 ALLOWED_SYSCTLS = {"net.ipv4.tcp_mtu_probing"}
 DEFAULT_ZAPRET2_GIT_URL = "https://github.com/bol-van/zapret2"
 ALLOWED_ACTIONS = {
+    "config.general",
     "config.guard",
     "config.guard.watchdog",
     "config.blockcheck",
@@ -370,6 +372,43 @@ def action_config_guard_watchdog(args: argparse.Namespace) -> tuple[int, dict[st
                 util.restore_file(backup, target)
             raise HelperError("не удалось изменить [guard] tgws_watchdog")
     return 0, {"ok": True, "path": str(target), "tgws_watchdog": want, **meta}
+
+
+def action_config_general(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    key = (args.key or "").strip()
+    value = (args.value or "").strip()
+    if not key:
+        raise HelperError("config.general: нужен --key")
+    if key != "ui_font_size":
+        raise HelperError(f"config.general: неподдерживаемый ключ {key!r}")
+    try:
+        size = int(value)
+    except ValueError as exc:
+        raise HelperError("config.general: ui_font_size должен быть целым числом") from exc
+    if size != 0 and (size < 9 or size > 24):
+        raise HelperError("config.general: ui_font_size допустим 0 или 9..24")
+
+    target = validate_path(args.config or str(DEFAULT_CONFIG_PATH), must_exist=False)
+    existed = target.exists()
+    text = target.read_text(encoding="utf-8", errors="replace") if existed else ""
+    new_text = set_general_setting(text, "ui_font_size", str(size))
+    meta = _apply_guard_text(target, new_text, existed)
+    if meta["changed"]:
+        try:
+            updated = load_config(target)
+        except ConfigError as exc:
+            backup = Path(meta["backup"]) if meta["backup"] else None
+            if backup is not None:
+                util.restore_file(backup, target)
+            elif target.exists():
+                target.unlink()
+            raise HelperError(f"после правки конфиг некорректен: {exc}") from exc
+        if updated.general.ui_font_size != size:
+            backup = Path(meta["backup"]) if meta["backup"] else None
+            if backup is not None:
+                util.restore_file(backup, target)
+            raise HelperError("не удалось изменить [general] ui_font_size")
+    return 0, {"ok": True, "path": str(target), "ui_font_size": size, **meta}
 
 
 def action_config_blockcheck(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
@@ -1536,6 +1575,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=float, default=600.0, help="таймаут скачивания")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="путь к config.toml")
     parser.add_argument("--enabled", choices=["on", "off"], help="для config.guard / config.guard.watchdog / zapret.set_enabled")
+
     parser.add_argument("--uuid", help="для profile.*")
     parser.add_argument("--name", help="для profile.set")
     parser.add_argument("--strategy", default=profiles.GENERAL, help="для profile.set")
@@ -1548,8 +1588,8 @@ def build_parser() -> argparse.ArgumentParser:
         default="user",
         help="в какой блок hostlist добавлять домены",
     )
-    parser.add_argument("--key", default="", help="sysctl-ключ")
-    parser.add_argument("--value", default="", help="значение sysctl")
+    parser.add_argument("--key", default="", help="sysctl-ключ или ключ config.general")
+    parser.add_argument("--value", default="", help="значение sysctl или config.general")
     parser.add_argument("--interface", default="", help="сетевой интерфейс для mtu.set")
     parser.add_argument("--mtu", type=int, default=None, help="MTU для mtu.set")
     parser.add_argument(
@@ -1612,6 +1652,8 @@ def main(argv: list[str] | None = None) -> int:
             code, payload = action_config_guard(args)
         elif args.action == "config.guard.watchdog":
             code, payload = action_config_guard_watchdog(args)
+        elif args.action == "config.general":
+            code, payload = action_config_general(args)
         elif args.action == "config.blockcheck":
             code, payload = action_config_blockcheck(args)
         elif args.action == "net.clear_ipv6_blackholes":

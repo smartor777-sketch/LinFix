@@ -111,6 +111,19 @@ enabled = false
         cfg = load_config(path)
         self.assertTrue(cfg.guard.tgws_watchdog)
 
+    def test_ui_font_size_default_and_valid(self) -> None:
+        path = self.write("[general]\nlanguage = \"ru\"\n")
+        cfg = load_config(path)
+        self.assertEqual(cfg.general.ui_font_size, 0)
+        path = self.write("[general]\nui_font_size = 14\n")
+        cfg = load_config(path)
+        self.assertEqual(cfg.general.ui_font_size, 14)
+
+    def test_ui_font_size_invalid(self) -> None:
+        path = self.write("[general]\nui_font_size = 3\n")
+        with self.assertRaises(ConfigError):
+            load_config(path)
+
     def test_env_override(self) -> None:
         path = self.write('[general]\nlanguage = "en"\n')
         with mock.patch.dict(os.environ, {"LINFIX_CONFIG": str(path)}):

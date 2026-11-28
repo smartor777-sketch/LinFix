@@ -233,6 +233,8 @@ button.save-button:active {
 }
 """
 _dark_button_provider: Gtk.CssProvider | None = None
+_font_provider: Gtk.CssProvider | None = None
+_current_font_size: int = 0
 
 
 def _is_dark_theme() -> bool:
@@ -250,6 +252,33 @@ def _is_dark_theme() -> bool:
     except Exception:
         name = ""
     return "dark" in name
+
+
+def apply_ui_font_size(size: int) -> None:
+    """Применить размер шрифта интерфейса (0 = системный)."""
+    global _font_provider, _current_font_size
+    screen = Gdk.Screen.get_default()
+    if screen is None:
+        return
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        size = 0
+    if size != 0 and (size < 9 or size > 24):
+        size = 0
+    _current_font_size = size
+
+    if _font_provider is not None:
+        Gtk.StyleContext.remove_provider_for_screen(screen, _font_provider)
+        _font_provider = None
+    if size <= 0:
+        return
+    css = f"* {{ font-size: {size}pt; }}".encode()
+    _font_provider = Gtk.CssProvider()
+    _font_provider.load_from_data(css)
+    Gtk.StyleContext.add_provider_for_screen(
+        screen, _font_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2
+    )
 
 
 def _install_tab_css() -> None:

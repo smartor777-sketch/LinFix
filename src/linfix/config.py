@@ -28,6 +28,7 @@ class ConfigError(Exception):
 class GeneralConfig:
     log_level: str = "info"
     language: str = "ru"
+    ui_font_size: int = 0  # 0 = системный
 
 
 @dataclass(frozen=True)
@@ -144,34 +145,30 @@ def set_guard_enabled(text: str, enabled: bool) -> str:
     return set_guard_setting(text, "enabled", "true" if enabled else "false")
 
 
-def set_guard_setting(text: str, key: str, value: str) -> str:
-    """Вернуть текст конфига с изменённым ключом секции ``[guard]``.
-
-    Сохраняет комментарии и остальные ключи; при отсутствии секции добавляет
-    её в конец. Используется helper'ом для привилегированных действий guard.
-    """
-
+def _set_section_key(text: str, section: str, key: str, value: str) -> str:
+    """Вернуть текст конфига с изменённым ключом в TOML-секции."""
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
+    section_header = f"[{section}]"
 
-    guard_start: int | None = None
-    guard_end = len(lines)
+    start: int | None = None
+    end = len(lines)
     for index, line in enumerate(lines):
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
-            if guard_start is not None:
-                guard_end = index
+            if start is not None:
+                end = index
                 break
-            if stripped == "[guard]":
-                guard_start = index
+            if stripped == section_header:
+                start = index
 
-    if guard_start is None:
+    if start is None:
         if text and not text.endswith(("\n", "\r")):
             text += newline
         separator = "" if not text else newline
-        return f"{text}{separator}[guard]{newline}{key} = {value}{newline}"
+        return f"{text}{separator}{section_header}{newline}{key} = {value}{newline}"
 
-    for index in range(guard_start + 1, guard_end):
+    for index in range(start + 1, end):
         stripped = lines[index].strip()
         if stripped.startswith(key):
             prefix = stripped.split("=", 1)[0]
@@ -180,10 +177,20 @@ def set_guard_setting(text: str, key: str, value: str) -> str:
                 lines[index] = f"{indent}{key} = {value}{newline}"
                 return "".join(lines)
 
-    header = lines[guard_start]
+    header = lines[start]
     header_newline = "\r\n" if header.endswith("\r\n") else newline
-    lines.insert(guard_start + 1, f"{key} = {value}{header_newline}")
+    lines.insert(start + 1, f"{key} = {value}{header_newline}")
     return "".join(lines)
+
+
+def set_guard_setting(text: str, key: str, value: str) -> str:
+    """Вернуть текст конфига с изменённым ключом секции ``[guard]``."""
+    return _set_section_key(text, "guard", key, value)
+
+
+def set_general_setting(text: str, key: str, value: str) -> str:
+    """Вернуть текст конфига с изменённым ключом секции ``[general]``."""
+    return _set_section_key(text, "general", key, value)
 
 
 def set_blockcheck_domains(text: str, domains: list[str]) -> str:
@@ -262,7 +269,7 @@ def load_config(path: str | Path | None = None) -> Config:
     blockcheck_raw = _expect_section(raw, "blockcheck")
     profiles_raw = _expect_section(raw, "profiles")
 
-    _warn_unknown(general_raw, "general", {"log_level", "language"}, warnings)
+    _warn_unknown(general_raw, "general", {"log_level", "language", "ui_font_size"}, warnings)
     _warn_unknown(
         zapret_raw,
         "zapret",
@@ -293,6 +300,7 @@ def load_config(path: str | Path | None = None) -> Config:
     general = GeneralConfig(
         log_level=_get_typed(general_raw, "general", "log_level", general_defaults.log_level, warnings),
         language=_get_typed(general_raw, "general", "language", general_defaults.language, warnings),
+        ui_font_size=_get_typed(general_raw, "general", "ui_font_size", general_defaults.ui_font_size, warnings),
     )
     zapret = ZapretConfig(
         install_dir=_get_typed(
@@ -380,6 +388,10 @@ def load_config(path: str | Path | None = None) -> Config:
         raise ConfigError("[guard] window_seconds должен быть больше 0")
     if guard.error_threshold <= 0:
         raise ConfigError("[guard] error_threshold должен быть больше 0")
+    if not isinstance(general.ui_font_size, int) or isinstance(general.ui_font_size, bool):
+        raise ConfigError("[general] ui_font_size: ожидалось целое число")
+    if general.ui_font_size != 0 and (general.ui_font_size < 9 or general.ui_font_size > 24):
+        raise ConfigError("[general] ui_font_size: допустимо 0 или 9..24")
 
     return Config(
         general=general,
