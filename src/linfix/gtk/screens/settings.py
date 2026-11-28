@@ -147,6 +147,31 @@ class SettingsScreen:
         )
         self.grid.attach(self.youtube_hint, 1, 14, 2, 1)
 
+        youtube_quic_label_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        youtube_quic_label_box.pack_start(
+            Gtk.Label(label=_("QUIC-off для YouTube"), halign=Gtk.Align.START), False, False, 0
+        )
+        self.youtube_quic_info_button = Gtk.Button(label="❓")
+        self.youtube_quic_info_button.set_tooltip_text(_("Что такое QUIC-off для YouTube?"))
+        self.youtube_quic_info_popover = Gtk.Popover()
+        self.youtube_quic_info_popover.set_relative_to(self.youtube_quic_info_button)
+        youtube_quic_info_label = common.label("", wrap=True)
+        youtube_quic_info_label.set_max_width_chars(70)
+        youtube_quic_info_label.set_markup(self._youtube_quic_info_text())
+        youtube_quic_info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        youtube_quic_info_box.set_margin_start(12)
+        youtube_quic_info_box.set_margin_end(12)
+        youtube_quic_info_box.set_margin_top(12)
+        youtube_quic_info_box.set_margin_bottom(12)
+        youtube_quic_info_box.pack_start(youtube_quic_info_label, False, False, 0)
+        self.youtube_quic_info_popover.add(youtube_quic_info_box)
+        youtube_quic_info_box.show_all()
+        self.youtube_quic_info_button.connect("clicked", self._show_youtube_quic_info)
+        youtube_quic_label_box.pack_start(self.youtube_quic_info_button, False, False, 0)
+        self.youtube_quic_drop_switch = common.switch(False)
+        self.grid.attach(youtube_quic_label_box, 0, 15, 1, 1)
+        self.grid.attach(self.youtube_quic_drop_switch, 1, 15, 1, 1)
+
         # Показываем последствия выбора сразу, не дожидаясь «Сохранить».
         self.mode_combo.connect("changed", self._on_mode_changed)
 
@@ -254,6 +279,8 @@ class SettingsScreen:
         if profile in {"alt9", "alt11", "off"}:
             self.youtube_combo.set_active_id(profile)
         self._saved_youtube = profile
+        self.youtube_quic_drop_switch.set_active(bool(report.get("quic_drop")))
+        self._saved_youtube_quic_drop = bool(report.get("quic_drop"))
         found = str(report.get("config_profile") or "off")
         if report.get("needs_restore"):
             text = _("Требуется восстановление: в конфиге {profile}").format(profile=found)
@@ -263,10 +290,24 @@ class SettingsScreen:
             text = _("Активен: {profile}").format(profile=found)
         else:
             text = _("Задан: {profile}, zapret2 не active").format(profile=found)
+        if report.get("quic_drop_needs_restore"):
+            text += _("; QUIC-off требует восстановления")
+        elif report.get("quic_drop"):
+            text += _("; QUIC-off включён")
         self.youtube_status.set_text(text)
 
     def apply_youtube(self) -> None:
         profile = self.youtube_combo.get_active_id() or "off"
+        quic_drop = self.youtube_quic_drop_switch.get_active()
+
+        def job():
+            result = api.set_youtube_profile(profile)
+            code, payload = result if isinstance(result, tuple) else (0, {})
+            if code != 0 or (isinstance(payload, dict) and payload.get("ok") is False):
+                return result
+            if str(profile) == "off":
+                return result
+            return api.set_youtube_quic_drop(quic_drop)
 
         def done(result) -> None:
             code, payload = result if isinstance(result, tuple) else (0, {})
@@ -275,14 +316,11 @@ class SettingsScreen:
                 common.message(self.app, detail or _("Не удалось применить профиль YouTube"))
             else:
                 label = {"alt9": "ALT9", "alt11": "ALT11", "off": _("выключен")}.get(profile, profile)
-                common.toast(self.app, _("Профиль YouTube: {profile}").format(profile=label))
+                extra = _("; QUIC-off включён") if quic_drop and str(profile) != "off" else ""
+                common.toast(self.app, _("Профиль YouTube: {profile}{extra}").format(profile=label, extra=extra))
             self._load_youtube()
 
-        self.app.run_op(
-            lambda: api.set_youtube_profile(profile),
-            on_done=done,
-            on_error=self._op_error,
-        )
+        self.app.run_op(job, on_done=done, on_error=self._op_error)
 
     def check_youtube_video(self) -> None:
         self.youtube_check_button.set_sensitive(False)
@@ -492,6 +530,42 @@ class SettingsScreen:
 
     def _show_guard_info(self, _button: Gtk.Button) -> None:
         self.guard_info_popover.popup()
+
+    @staticmethod
+    def _youtube_quic_info_text() -> str:
+        return "\n\n".join(
+            (
+                "<b>" + _("Аварийный режим:") + "</b> "
+                + _(
+                    "блокирует QUIC/HTTP3 только для доменов "
+                    "YouTube/googlevideo, чтобы клиент перешёл на обычный TCP/HTTPS."
+                ),
+                "<b>" + _("Когда использовать:") + "</b> "
+                + _(
+                    "если видео или лента YouTube зависают, а "
+                    "TCP-обход zapret уже включён. Помогает только когда проблема "
+                    "связана с QUIC/HTTP3."
+                ),
+                '<span foreground="red"><b>' + _("Риски:") + "</b></span> "
+                + _(
+                    "YouTube теряет преимущества QUIC (быстрее восстановление, "
+                    "меньше задержек на части сетей). "
+                )
+                + '<span foreground="red">'
+                + _(
+                    "Не включайте глобально для всех "
+                    "сайтов и не используйте как постоянную настройку без нужды."
+                )
+                + "</span>",
+                _(
+                    "После изменения LinFix перезапускает zapret2. Эффект зависит от "
+                    "клиента/браузера: он должен уметь fallback на TCP."
+                ),
+            )
+        )
+
+    def _show_youtube_quic_info(self, _button: Gtk.Button) -> None:
+        self.youtube_quic_info_popover.popup()
 
     @staticmethod
     def _mode_name(mode: str) -> str:

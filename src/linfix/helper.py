@@ -75,6 +75,7 @@ ALLOWED_ACTIONS = {
     "zapret.apply_strategy",
     "youtube.status",
     "youtube.set_profile",
+    "youtube.set_quic_drop",
     "youtube.enable",
     "youtube.disable",
     "youtube.ensure",
@@ -1026,6 +1027,18 @@ def action_youtube_profile(
     return (0 if result.get("ok") else 5), result
 
 
+def action_youtube_quic_drop(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    from . import youtube
+
+    if args.enabled not in {"on", "off"}:
+        raise HelperError("youtube.set_quic_drop: --enabled должен быть on|off")
+    try:
+        result = youtube.set_quic_drop(args.enabled == "on")
+    except youtube.YouTubeError as exc:
+        return 5, {"ok": False, "error": str(exc)}
+    return (0 if result.get("ok") else 5), result
+
+
 def action_youtube_set(
     args: argparse.Namespace, *, enabled: bool
 ) -> tuple[int, dict[str, object]]:
@@ -1670,6 +1683,8 @@ def main(argv: list[str] | None = None) -> int:
             code, payload = action_youtube_status(args)
         elif args.action == "youtube.set_profile":
             code, payload = action_youtube_profile(args)
+        elif args.action == "youtube.set_quic_drop":
+            code, payload = action_youtube_quic_drop(args)
         elif args.action == "youtube.enable":
             code, payload = action_youtube_set(args, enabled=True)
         elif args.action == "youtube.disable":

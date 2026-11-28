@@ -894,6 +894,16 @@ def set_youtube_profile(profile: str) -> tuple[int, dict[str, object]]:
     return util.run_helper("youtube.set_profile", ["--profile", profile], timeout=120)
 
 
+def set_youtube_quic_drop(enabled: bool) -> tuple[int, dict[str, object]]:
+    """Включить/выключить аварийный QUIC-drop только для YouTube-доменов."""
+
+    return util.run_helper(
+        "youtube.set_quic_drop",
+        ["--enabled", "on" if enabled else "off"],
+        timeout=120,
+    )
+
+
 def check_youtube_video(
     *, timeout: float = videocheck.DEFAULT_TIMEOUT
 ) -> dict[str, object]:

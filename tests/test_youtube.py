@@ -25,17 +25,20 @@ class YouTubeProfileTests(unittest.TestCase):
         self.config = self.root / "config"
         self.config.write_text(SAMPLE_CONFIG, encoding="utf-8")
         self.state = self.root / "youtube-profile"
+        self.quic_state = self.root / "youtube-quic-drop"
 
     def opts(self) -> list[str]:
         text = self.config.read_text(encoding="utf-8")
         block = text.split('NFQWS2_OPT="\n', 1)[1].split('\n"\n', 1)[0]
         return [line for line in block.splitlines() if line.strip()]
 
-    def set(self, profile: str, *, restart: bool = False) -> dict[str, object]:
+    def set(self, profile: str, *, restart: bool = False, quic_drop: bool | None = None) -> dict[str, object]:
         return youtube.set_profile(
             profile,
             config_path=self.config,
             state_path=self.state,
+            quic_drop_state_path=self.quic_state,
+            quic_drop=quic_drop,
             restart=restart,
         )
 
@@ -43,6 +46,7 @@ class YouTubeProfileTests(unittest.TestCase):
         return youtube.ensure(
             config_path=self.config,
             state_path=self.state,
+            quic_drop_state_path=self.quic_state,
             restart=restart,
         )
 
@@ -68,6 +72,15 @@ class YouTubeProfileTests(unittest.TestCase):
         self.assertNotIn("googlevideo.com", rule)
         self.assertIn("--hostlist-domains=googlevideo.com", rules[1])
         self.assertIn("hostfakesplit:host=www.google.com", rules[1])
+
+    def test_quic_drop_rule_is_targeted(self) -> None:
+        rule = youtube.quic_drop_rule("alt9")
+        self.assertIn("--filter-udp=443 --filter-l7=quic --hostlist-domains=youtube.com,", rule)
+        self.assertIn("googlevideo.com", rule)
+        self.assertIn("--payload=quic_initial --lua-desync=drop --new", rule)
+        rules = youtube.rule_lines("alt9", quic_drop=True)
+        self.assertEqual(rules[-1], rule)
+        self.assertEqual(len(rules), 2)
 
     def test_validate_profile(self) -> None:
         self.assertEqual(youtube.validate_profile("on"), "alt9")
