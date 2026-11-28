@@ -212,6 +212,25 @@ button:active {
 button:disabled {
     opacity: 0.55;
 }
+button.tab-button.active {
+    background-image: none;
+    background-color: #3584e4;
+    color: #ffffff;
+    border: 1px solid #3584e4;
+    font-weight: bold;
+}
+button.save-button {
+    background-image: none;
+    background-color: #2f6b45;
+    color: #eaf6ee;
+    border: 1px solid #4f9468;
+}
+button.save-button:hover {
+    background-color: #377a50;
+}
+button.save-button:active {
+    background-color: #2a5f3d;
+}
 """
 _dark_button_provider: Gtk.CssProvider | None = None
 
