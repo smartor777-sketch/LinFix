@@ -45,6 +45,38 @@ _TAB_CSS = """
     padding: 8px;
 }
 
+/* Гиперссылки — тёмно-синие, чтобы лучше читались в окне. */
+link,
+link:visited,
+*:link,
+*:visited,
+button.link label,
+button:visited label {
+    color: #0b3d91;
+}
+link:hover,
+*:link:hover,
+button.link:hover label {
+    color: #072b66;
+}
+
+/* Обычные серые кнопки — чуть темнее по всей программе. */
+button {
+    background-image: none;
+    background-color: #d2d6db;
+    border-color: #b8bdc4;
+    box-shadow: none;
+}
+button:hover {
+    background-color: #c7ccd2;
+}
+button:active {
+    background-color: #bcc2c9;
+}
+button:disabled {
+    opacity: 0.55;
+}
+
 /* Компактные современные переключатели. */
 switch {
     background-image: none;
