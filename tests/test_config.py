@@ -101,6 +101,16 @@ enabled = false
         cfg = load_config(path)
         self.assertTrue(any("unknown" in warning for warning in cfg.warnings))
 
+    def test_guard_watchdog_default_false(self) -> None:
+        path = self.write("[guard]\nenabled = true\n")
+        cfg = load_config(path)
+        self.assertFalse(cfg.guard.tgws_watchdog)
+
+    def test_guard_watchdog_enabled(self) -> None:
+        path = self.write("[guard]\ntgws_watchdog = true\n")
+        cfg = load_config(path)
+        self.assertTrue(cfg.guard.tgws_watchdog)
+
     def test_env_override(self) -> None:
         path = self.write('[general]\nlanguage = "en"\n')
         with mock.patch.dict(os.environ, {"LINFIX_CONFIG": str(path)}):

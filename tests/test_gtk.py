@@ -271,6 +271,10 @@ class AppTests(unittest.TestCase):
                 return_value=(0, {"ok": True}),
             ),
             patch(
+                "linfix.gtk.screens.settings.api.set_tgws_watchdog",
+                return_value=(0, {"ok": True}),
+            ),
+            patch(
                 "linfix.gtk.screens.settings.api.enable_autostart",
                 return_value=(0, {"ok": True}),
             ),

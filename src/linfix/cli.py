@@ -940,15 +940,18 @@ def cmd_guard(cfg: Config, args: argparse.Namespace) -> int:
     if args.state == "status":
         event = guard.load_event()
         cursor = guard.load_cursor(guard.cursor_path())
+        watchdog = event.get("tgws_watchdog") if isinstance(event.get("tgws_watchdog"), dict) else {}
         payload = {
             "enabled": cfg.guard.enabled,
             "threshold": cfg.guard.error_threshold,
             "window_seconds": cfg.guard.window_seconds,
+            "tgws_watchdog": cfg.guard.tgws_watchdog,
             "cursor": asdict(cursor) if cursor else None,
             "last_trip": event.get("last_trip"),
             "last_detail": event.get("detail"),
             "last_status": event.get("status"),
             "h2_disabled": event.get("h2_disabled", False),
+            "watchdog": watchdog,
         }
         if args.json:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -957,14 +960,39 @@ def cmd_guard(cfg: Config, args: argparse.Namespace) -> int:
                 f"Guard: {'включён' if cfg.guard.enabled else 'выключен'} "
                 f"(порог {cfg.guard.error_threshold}/{cfg.guard.window_seconds} с)"
             )
+            print(f"Watchdog Telegram-прокси: {'включён' if cfg.guard.tgws_watchdog else 'выключен'}")
             if cursor:
                 print(f"Offset лога: {cursor.offset}")
             if payload["last_trip"]:
-                print(f"Последнее срабатывание: {payload['last_trip']}")
+                print(f"Последнее событие: {payload['last_trip']}")
                 print(f"  {payload['last_detail']}")
             else:
                 print("Срабатываний не было")
+            if watchdog:
+                print(
+                    f"  watchdog: {watchdog.get('status', '—')}, "
+                    f"ошибок подряд: {watchdog.get('failures', 0)}"
+                )
         return EXIT_OK
+
+    watchdog = getattr(args, "watchdog", None)
+    if watchdog in {"on", "off"}:
+        try:
+            code, payload = util.run_helper(
+                "config.guard.watchdog",
+                ["--enabled", watchdog, "--config", "/etc/linfix/config.toml"],
+            )
+        except (util.NetfixError, util.CommandError) as exc:
+            print(f"ошибка: {exc}", file=sys.stderr)
+            return EXIT_NO_RIGHTS
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif payload.get("ok"):
+            state_label = "включён" if payload.get("tgws_watchdog") else "выключен"
+            print(f"Watchdog Telegram-прокси {state_label}")
+        else:
+            print(f"ОШИБКА: {payload.get('error', 'не удалось изменить конфиг')}", file=sys.stderr)
+        return EXIT_OK if code == 0 else EXIT_NO_RIGHTS
 
     # on | off
     try:
@@ -1536,6 +1564,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_guard.add_argument("state", choices=["check", "status", "on", "off"])
     p_guard.add_argument("--json", action="store_true", help="JSON для GUI")
     p_guard.add_argument("--no-stop", action="store_true", help="не останавливать прокси")
+    p_guard.add_argument(
+        "--watchdog",
+        choices=["on", "off"],
+        help="включить/выключить watchdog Telegram-прокси (отдельно от guard)",
+    )
 
     p_profile = sub.add_parser("profile", help="профили сетей")
     profile_sub = p_profile.add_subparsers(dest="profile_command", required=True)

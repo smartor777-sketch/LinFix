@@ -46,6 +46,9 @@ def entry(text: str = "") -> Gtk.Entry:
 def switch(active: bool = False) -> Gtk.Switch:
     result = Gtk.Switch()
     result.set_active(active)
+    result.set_halign(Gtk.Align.START)
+    result.set_valign(Gtk.Align.CENTER)
+    result.set_size_request(38, 20)
     return result
 
 

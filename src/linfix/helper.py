@@ -19,7 +19,14 @@ from pathlib import Path
 
 from . import profiles, state, tgws, util, zapret
 from .cfdomains import is_valid_domain, merge_hostlist_file, normalize_domain
-from .config import DEFAULT_CONFIG_PATH, DEFAULT_MARKER, ConfigError, load_config, set_guard_enabled
+from .config import (
+    DEFAULT_CONFIG_PATH,
+    DEFAULT_MARKER,
+    ConfigError,
+    load_config,
+    set_guard_enabled,
+    set_guard_setting,
+)
 
 ALLOWED_ROOTS: tuple[Path, ...] = tuple(
     Path(path)
@@ -38,6 +45,7 @@ ALLOWED_SYSCTLS = {"net.ipv4.tcp_mtu_probing"}
 DEFAULT_ZAPRET2_GIT_URL = "https://github.com/bol-van/zapret2"
 ALLOWED_ACTIONS = {
     "config.guard",
+    "config.guard.watchdog",
     "config.blockcheck",
     "domains.apply",
     "mtu.set",
@@ -296,44 +304,72 @@ def action_domains_merge(args: argparse.Namespace) -> tuple[int, dict[str, objec
     return 0, payload
 
 
-def action_config_guard(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
-    if args.enabled not in {"on", "off"}:
-        raise HelperError("config.guard: --enabled должен быть on|off")
-    target = validate_path(args.config or str(DEFAULT_CONFIG_PATH), must_exist=False)
-    existed = target.exists()
+def _apply_guard_text(target: Path, new_text: str, existed: bool) -> dict[str, object]:
     text = ""
     if existed:
         with target.open("r", encoding="utf-8", errors="replace", newline="") as handle:
             text = handle.read()
-
-    want = args.enabled == "on"
-    new_text = set_guard_enabled(text, want)
     changed = new_text != text
     backup = None
     if changed:
         if existed:
             backup = util.backup_file(target)
         util.atomic_write(target, new_text, mode=0o644)
+    return {"changed": changed, "backup": str(backup) if backup else None}
+
+
+def action_config_guard(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    if args.enabled not in {"on", "off"}:
+        raise HelperError("config.guard: --enabled должен быть on|off")
+    target = validate_path(args.config or str(DEFAULT_CONFIG_PATH), must_exist=False)
+    existed = target.exists()
+    text = target.read_text(encoding="utf-8", errors="replace") if existed else ""
+    want = args.enabled == "on"
+    new_text = set_guard_enabled(text, want)
+    meta = _apply_guard_text(target, new_text, existed)
+    if meta["changed"]:
         try:
             updated = load_config(target)
         except ConfigError as exc:
+            backup = Path(meta["backup"]) if meta["backup"] else None
             if backup is not None:
                 util.restore_file(backup, target)
             elif target.exists():
                 target.unlink()
             raise HelperError(f"после правки конфиг некорректен: {exc}") from exc
         if updated.guard.enabled != want:
+            backup = Path(meta["backup"]) if meta["backup"] else None
             if backup is not None:
                 util.restore_file(backup, target)
             raise HelperError("не удалось изменить [guard] enabled")
+    return 0, {"ok": True, "path": str(target), "enabled": want, **meta}
 
-    return 0, {
-        "ok": True,
-        "changed": changed,
-        "path": str(target),
-        "backup": str(backup) if backup else None,
-        "enabled": want,
-    }
+
+def action_config_guard_watchdog(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    if args.enabled not in {"on", "off"}:
+        raise HelperError("config.guard.watchdog: --enabled должен быть on|off")
+    target = validate_path(args.config or str(DEFAULT_CONFIG_PATH), must_exist=False)
+    existed = target.exists()
+    text = target.read_text(encoding="utf-8", errors="replace") if existed else ""
+    want = args.enabled == "on"
+    new_text = set_guard_setting(text, "tgws_watchdog", "true" if want else "false")
+    meta = _apply_guard_text(target, new_text, existed)
+    if meta["changed"]:
+        try:
+            updated = load_config(target)
+        except ConfigError as exc:
+            backup = Path(meta["backup"]) if meta["backup"] else None
+            if backup is not None:
+                util.restore_file(backup, target)
+            elif target.exists():
+                target.unlink()
+            raise HelperError(f"после правки конфиг некорректен: {exc}") from exc
+        if updated.guard.tgws_watchdog != want:
+            backup = Path(meta["backup"]) if meta["backup"] else None
+            if backup is not None:
+                util.restore_file(backup, target)
+            raise HelperError("не удалось изменить [guard] tgws_watchdog")
+    return 0, {"ok": True, "path": str(target), "tgws_watchdog": want, **meta}
 
 
 def action_config_blockcheck(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
@@ -1499,7 +1535,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dest", default=str(tgws.BINARY), help="куда установить бинарник")
     parser.add_argument("--timeout", type=float, default=600.0, help="таймаут скачивания")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="путь к config.toml")
-    parser.add_argument("--enabled", choices=["on", "off"], help="для config.guard / zapret.set_enabled")
+    parser.add_argument("--enabled", choices=["on", "off"], help="для config.guard / config.guard.watchdog / zapret.set_enabled")
     parser.add_argument("--uuid", help="для profile.*")
     parser.add_argument("--name", help="для profile.set")
     parser.add_argument("--strategy", default=profiles.GENERAL, help="для profile.set")
@@ -1574,6 +1610,8 @@ def main(argv: list[str] | None = None) -> int:
             code, payload = action_tgws_install(args)
         elif args.action == "config.guard":
             code, payload = action_config_guard(args)
+        elif args.action == "config.guard.watchdog":
+            code, payload = action_config_guard_watchdog(args)
         elif args.action == "config.blockcheck":
             code, payload = action_config_blockcheck(args)
         elif args.action == "net.clear_ipv6_blackholes":
@@ -1645,6 +1683,12 @@ def main(argv: list[str] | None = None) -> int:
         state_label = "включён" if payload["enabled"] else "выключен"
         print(
             f"guard {state_label}: {payload['path']}"
+            + (f" (бэкап: {payload['backup']})" if payload.get("backup") else "")
+        )
+    elif args.action == "config.guard.watchdog":
+        state_label = "включён" if payload["tgws_watchdog"] else "выключен"
+        print(
+            f"guard tgws_watchdog {state_label}: {payload['path']}"
             + (f" (бэкап: {payload['backup']})" if payload.get("backup") else "")
         )
     elif args.action.startswith("youtube."):

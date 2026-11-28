@@ -6,6 +6,8 @@ TgWsProxy config: порт, хост, verbose, guard, автозапуск;
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from gi.repository import Gdk, Gtk
 
 from ... import api, guard, tgws, util
@@ -32,6 +34,7 @@ class SettingsScreen:
         self.mode_combo.append(tgws.MODE_CLI, _("CLI (без графики)"))
         self.verbose_switch = common.switch(False)
         self.guard_switch = common.switch(False)
+        self.tgws_watchdog_switch = common.switch(False)
         self.autostart_switch = common.switch(False)
         self.zapret2_switch = common.switch(False)
 
@@ -76,8 +79,20 @@ class SettingsScreen:
         self.grid.attach(guard_label_box, 0, 6, 1, 1)
         self.grid.attach(self.guard_switch, 1, 6, 1, 1)
 
-        attach(7, self.autostart_switch, _("Автозапуск TgWsProxy"))
-        attach(8, self.zapret2_switch, _("Автозапуск Zapret2"))
+        attach(7, self.tgws_watchdog_switch, _("Watchdog Telegram-прокси"))
+        self.tgws_watchdog_hint = common.label(
+            _(
+                "Если TgWsProxy завис или перестал отвечать, Guard проверяет "
+                "его реальным MTProto-запросом (req_pq→resPQ) и после 2 неудач "
+                "подряд перезапускает службу. Не чаще 3 раз за 30 минут. "
+                "При выключенном прокси ничего не делает."
+            ),
+            wrap=True,
+        )
+        self.grid.attach(self.tgws_watchdog_hint, 1, 8, 2, 1)
+
+        attach(9, self.autostart_switch, _("Автозапуск TgWsProxy"))
+        attach(10, self.zapret2_switch, _("Автозапуск Zapret2"))
 
         # Профиль YouTube — отдельный переключатель ALT9/ALT11. Меняем только
         # по кнопке: переключение перезапускает zapret2.
@@ -112,9 +127,9 @@ class SettingsScreen:
         yt_buttons.add(self.youtube_button)
         yt_buttons.add(self.youtube_check_button)
         yt_buttons.add(self.youtube_test_button)
-        attach(9, self.youtube_combo, _("Профиль YouTube:"))
-        self.grid.attach(yt_buttons, 1, 10, 2, 1)
-        self.grid.attach(self.youtube_status, 1, 11, 2, 1)
+        attach(11, self.youtube_combo, _("Профиль YouTube:"))
+        self.grid.attach(yt_buttons, 1, 12, 2, 1)
+        self.grid.attach(self.youtube_status, 1, 13, 2, 1)
         self.youtube_hint = common.label(
             _(
                 "Проверка идёт по текущему применённому профилю. "
@@ -124,7 +139,7 @@ class SettingsScreen:
             ),
             wrap=True,
         )
-        self.grid.attach(self.youtube_hint, 1, 12, 2, 1)
+        self.grid.attach(self.youtube_hint, 1, 14, 2, 1)
 
         # Показываем последствия выбора сразу, не дожидаясь «Сохранить».
         self.mode_combo.connect("changed", self._on_mode_changed)
@@ -170,8 +185,16 @@ class SettingsScreen:
         common.pack(self.link_box, common.button(_("Копировать ссылку"), lambda _: self.copy_link()))
         common.pack(self.box, self.link_box)
 
-        self.save_button = common.button(_("Сохранить"), lambda _: self.save())
-        common.pack(self.box, self.save_button)
+        self.save_button = common.button(_("Сохранить"), lambda _: self.save(), css_class="save-button")
+        self.save_button.set_halign(Gtk.Align.CENTER)
+        self.save_button.set_size_request(160, -1)
+        self.save_button.set_margin_top(8)
+        self.box.pack_start(self.save_button, False, False, 0)
+        self.save_status = common.label("", wrap=True)
+        self.save_status.set_halign(Gtk.Align.CENTER)
+        self.save_status.set_justify(Gtk.Justification.CENTER)
+        self.save_status.set_margin_top(4)
+        self.box.pack_start(self.save_status, False, False, 0)
 
         self.load()
         self._refresh_link()
@@ -496,6 +519,7 @@ class SettingsScreen:
     def _update_mode_status(self) -> None:
         self._refresh_running_mode()
         self.guard_switch.set_active(bool(self.app.cfg.guard.enabled))
+        self.tgws_watchdog_switch.set_active(bool(getattr(self.app.cfg.guard, "tgws_watchdog", False)))
         timer = util.run(["systemctl", "--user", "is-enabled", guard.timer_unit()], check=False, timeout=10)
         self._guard_timer_state = (timer.stdout or "").strip() or "disabled"
         completed = util.run(["systemctl", "--user", "is-enabled", tgws.UNIT_NAME], check=False, timeout=10)
@@ -544,6 +568,10 @@ class SettingsScreen:
                 )
 
         api.toggle_guard(self.app.cfg, self.guard_switch.get_active())
+        watchdog_enabled = self.tgws_watchdog_switch.get_active()
+        code, payload = api.set_tgws_watchdog(watchdog_enabled)
+        if code != api.EXIT_OK or not payload.get("ok", True):
+            common.message(self.app, str(payload.get("error", _("Ошибка переключения watchdog"))))
         api.enable_autostart(self.app.cfg, start=False)
 
         completed = util.run(["systemctl", "is-enabled", "zapret2"], check=False, timeout=10)
@@ -573,6 +601,8 @@ class SettingsScreen:
             # сейчас идёт подбор стратегии и zapret трогать нельзя).
             common.message(self.app, "\n\n".join(problems))
         else:
+            saved_at = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            self.save_status.set_text(_("Настройки сохранены: {when}").format(when=saved_at))
             common.toast(self.app, _("Настройки сохранены"))
 
         # Служба могла перезапуститься (в том числе из-за смены режима) —

@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import cfdomains, cfprofile, netstate, state, tgws, util
+from . import cfdomains, cfprofile, netstate, proxyprobe, state, tgws, util
 from .config import Config
 
 CF_FAILURE_RE = re.compile(r"CF proxy failed", re.IGNORECASE)
@@ -63,6 +64,9 @@ class GuardReport:
     log_path: str | None = None
     h2_disabled: bool = False
     ipv6_blackholes: int = 0
+    watchdog_status: str | None = None
+    watchdog_restarted: bool = False
+    watchdog_failures: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -206,6 +210,11 @@ def read_new_lines(
     return lines, Cursor(path=str(target), offset=offset + len(payload), inode=stat.st_ino)
 
 
+WATCHDOG_FAIL_THRESHOLD = 2
+WATCHDOG_MAX_RESTARTS = 3
+WATCHDOG_RESTART_WINDOW_SECONDS = 30 * 60
+
+
 def load_event(home: str | Path | None = None) -> dict[str, object]:
     try:
         raw = json.loads(event_path(home).read_text(encoding="utf-8"))
@@ -214,16 +223,185 @@ def load_event(home: str | Path | None = None) -> dict[str, object]:
     return raw if isinstance(raw, dict) else {}
 
 
-def _save_event(home: str | Path | None, report: GuardReport) -> None:
+def _save_event(home: str | Path | None, report: GuardReport, *, extra: dict[str, object] | None = None) -> None:
     payload = {
         "last_trip": datetime.now().astimezone().isoformat(timespec="seconds"),
         **report.to_dict(),
     }
+    if extra:
+        payload.update(extra)
     util.atomic_write(
         event_path(home),
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         mode=0o600,
     )
+
+
+def _network_signature() -> str:
+    """Простая сигнатура сети: default route + первый IP интерфейса."""
+    completed = util.run(["ip", "route", "show", "default"], check=False, timeout=10)
+    routes = getattr(completed, "stdout", "") or ""
+    route_line = ""
+    if isinstance(routes, str):
+        for line in routes.splitlines():
+            line = line.strip()
+            if line:
+                route_line = line
+                break
+    iface = ""
+    for part in route_line.split():
+        if part == "dev":
+            idx = route_line.split().index("dev")
+            parts = route_line.split()
+            if idx + 1 < len(parts):
+                iface = parts[idx + 1]
+            break
+    addr = ""
+    if iface:
+        addr_out = util.run(["ip", "-brief", "addr", "show", "dev", iface], check=False, timeout=10)
+        stdout = getattr(addr_out, "stdout", "") or ""
+        if isinstance(stdout, str) and stdout.strip():
+            addr = " ".join(stdout.split()[2:4])
+    return f"{route_line}|{addr}".strip("|")
+
+
+def _load_watchdog_state(event: dict[str, object]) -> dict[str, object]:
+    raw = event.get("tgws_watchdog")
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _trim_restart_times(values: object, now: float) -> list[float]:
+    result: list[float] = []
+    if not isinstance(values, list):
+        return result
+    for item in values:
+        if isinstance(item, (int, float)) and now - float(item) <= WATCHDOG_RESTART_WINDOW_SECONDS:
+            result.append(float(item))
+    return result
+
+
+def _tgws_user_active() -> bool:
+    """Прокси считается включённым, если user-служба активна или включена."""
+    for cmd in (
+        ["systemctl", "--user", "is-active", tgws.UNIT_NAME],
+        ["systemctl", "--user", "is-enabled", tgws.UNIT_NAME],
+    ):
+        completed = util.run(cmd, check=False, timeout=10)
+        value = (getattr(completed, "stdout", "") or "").strip()
+        if value in {"active", "activating", "enabled", "enabled-runtime", "static"}:
+            return True
+    return False
+
+
+def _check_tgws_watchdog(
+    cfg: Config,
+    *,
+    home: str | Path | None,
+    event: dict[str, object],
+    probe_fn: Callable[[], proxyprobe.ProxyProbe] | None = None,
+    restart_fn: Callable[[], object] | None = None,
+) -> tuple[GuardReport | None, dict[str, object]]:
+    if not cfg.guard.tgws_watchdog:
+        return None, {}
+
+    now = time.time()
+    signature = _network_signature()
+    wd = _load_watchdog_state(event)
+    prev_signature = str(wd.get("network_signature") or "")
+    failures = int(wd.get("failures") or 0)
+    restarts = _trim_restart_times(wd.get("restart_times"), now)
+    if signature and signature != prev_signature:
+        failures = 0
+    wd["network_signature"] = signature
+    wd["last_check"] = datetime.now().astimezone().isoformat(timespec="seconds")
+
+    if not _tgws_user_active():
+        wd.update({"failures": 0, "status": "inactive", "last_detail": "TgWsProxy выключен"})
+        return None, {"tgws_watchdog": wd, "tgws_watchdog_restarts": restarts}
+
+    probe = probe_fn or (lambda: proxyprobe.probe_proxy(
+        host=cfg.tgws.host,
+        port=cfg.tgws.port,
+        secret_hex=tgws.read_secret() or "",
+        timeout=6.0,
+    ))
+    result = probe()
+    if result.ok:
+        wd.update({"failures": 0, "status": "ok", "last_detail": result.detail, "latency_ms": result.latency_ms})
+        return None, {"tgws_watchdog": wd, "tgws_watchdog_restarts": restarts}
+
+    failures += 1
+    wd.update({
+        "failures": failures,
+        "status": result.status,
+        "last_detail": result.detail,
+        "latency_ms": result.latency_ms,
+    })
+
+    if failures < WATCHDOG_FAIL_THRESHOLD:
+        report = GuardReport(
+            "warn",
+            f"TgWs watchdog: проверка не прошла ({result.status}: {result.detail}), "
+            f"попытка {failures}/{WATCHDOG_FAIL_THRESHOLD} до перезапуска",
+            0,
+            cfg.guard.error_threshold,
+            watchdog_status=result.status,
+            watchdog_failures=failures,
+        )
+        return report, {"tgws_watchdog": wd, "tgws_watchdog_restarts": restarts}
+
+    if len(restarts) >= WATCHDOG_MAX_RESTARTS:
+        report = GuardReport(
+            "warn",
+            f"TgWs watchdog: {result.status} ({result.detail}), но лимит перезапусков "
+            f"исчерпан ({WATCHDOG_MAX_RESTARTS} за 30 мин)",
+            0,
+            cfg.guard.error_threshold,
+            watchdog_status=result.status,
+            watchdog_failures=failures,
+        )
+        wd["last_detail"] = report.detail
+        return report, {"tgws_watchdog": wd, "tgws_watchdog_restarts": restarts}
+
+    restart = restart_fn or (
+        lambda: util.run(["systemctl", "--user", "restart", tgws.UNIT_NAME], check=False, timeout=60)
+    )
+    restarted = restart()
+    ok = getattr(restarted, "returncode", 1) == 0
+    restarts.append(now)
+    wd["restart_times"] = restarts
+    wd["failures"] = 0
+    if ok:
+        detail = (
+            f"TgWs watchdog: прокси не отвечал ({result.status}), выполнен перезапуск. "
+            f"Рестартов за 30 мин: {len(restarts)}/{WATCHDOG_MAX_RESTARTS}."
+        )
+        report = GuardReport(
+            "warn",
+            detail,
+            0,
+            cfg.guard.error_threshold,
+            watchdog_status=result.status,
+            watchdog_restarted=True,
+            watchdog_failures=failures,
+        )
+    else:
+        detail = (
+            f"TgWs watchdog: прокси не отвечал ({result.status}), но перезапуск не удался. "
+            "Проверьте `systemctl --user status tgwsproxy`."
+        )
+        report = GuardReport(
+            "warn",
+            detail,
+            0,
+            cfg.guard.error_threshold,
+            watchdog_status=result.status,
+            watchdog_restarted=False,
+            watchdog_failures=failures,
+        )
+    wd["status"] = "restarted" if ok else "restart_failed"
+    wd["last_detail"] = detail
+    return report, {"tgws_watchdog": wd, "tgws_watchdog_restarts": restarts}
 
 
 def _h2_enabled(home: str | Path | None) -> bool:
@@ -343,9 +521,35 @@ def check_guard(
     stop_service: Callable[[], object] | None = None,
     skip_history: bool = True,
     h2_probe: Callable[[], bool] | None = None,
+    proxy_probe: Callable[[], proxyprobe.ProxyProbe] | None = None,
+    watchdog_restart: Callable[[], object] | None = None,
 ) -> GuardReport:
+    event = load_event(home)
+    watchdog_report, watchdog_extra = _check_tgws_watchdog(
+        cfg,
+        home=home,
+        event=event,
+        probe_fn=proxy_probe,
+        restart_fn=watchdog_restart,
+    )
+
     if not cfg.guard.enabled:
-        return GuardReport("disabled", "guard выключен в конфиге", 0, cfg.guard.error_threshold)
+        report = GuardReport("disabled", "guard выключен в конфиге", 0, cfg.guard.error_threshold)
+        if watchdog_report is not None:
+            watchdog_report = GuardReport(
+                watchdog_report.status,
+                watchdog_report.detail,
+                report.failures,
+                report.threshold,
+                watchdog_status=watchdog_report.watchdog_status,
+                watchdog_restarted=watchdog_report.watchdog_restarted,
+                watchdog_failures=watchdog_report.watchdog_failures,
+            )
+            _save_event(home, watchdog_report, extra=watchdog_extra)
+            return watchdog_report
+        if watchdog_extra:
+            _save_event(home, report, extra=watchdog_extra)
+        return report
 
     # Висячие IPv6-заглушки проверяются первыми: пока весь IPv6 уходит в
     # blackhole, любые сетевые замеры врут, а пользователь видит «сайты не
@@ -361,18 +565,36 @@ def check_guard(
             cfg.guard.error_threshold,
             ipv6_blackholes=blackholes,
         )
-        # Событие сохраняем, иначе находку не увидит раздел «Диагностика».
-        _save_event(home, report)
+        if watchdog_extra:
+            payload = {"last_trip": datetime.now().astimezone().isoformat(timespec="seconds"), **report.to_dict(), **watchdog_extra}
+            util.atomic_write(event_path(home), json.dumps(payload, ensure_ascii=False, indent=2) + "\n", mode=0o600)
+        else:
+            _save_event(home, report)
         return report
 
     log_path = tgws.find_log_path(home)
     if log_path is None:
-        return GuardReport(
+        report = GuardReport(
             "warn",
             "лог TgWsProxy не найден — guard не может считать ошибки",
             0,
             cfg.guard.error_threshold,
         )
+        if watchdog_report is not None:
+            watchdog_report = GuardReport(
+                watchdog_report.status,
+                watchdog_report.detail + "; " + report.detail,
+                report.failures,
+                report.threshold,
+                watchdog_status=watchdog_report.watchdog_status,
+                watchdog_restarted=watchdog_report.watchdog_restarted,
+                watchdog_failures=watchdog_report.watchdog_failures,
+            )
+            _save_event(home, watchdog_report, extra=watchdog_extra)
+            return watchdog_report
+        if watchdog_extra:
+            _save_event(home, report, extra=watchdog_extra)
+        return report
 
     cursor_file = cursor_path(home)
     cursor = load_cursor(cursor_file)
@@ -407,19 +629,29 @@ def check_guard(
                 cfg.guard.error_threshold,
                 log_path=str(log_path),
             )
-            _save_event(home, report)
+            _save_event(home, report, extra=watchdog_extra or None)
             return report
-        return _disable_h2(home, stalls + h2_failures, failures, cfg)
+        report = _disable_h2(home, stalls + h2_failures, failures, cfg)
+        if watchdog_extra:
+            payload = {"last_trip": datetime.now().astimezone().isoformat(timespec="seconds"), **report.to_dict(), **watchdog_extra}
+            util.atomic_write(event_path(home), json.dumps(payload, ensure_ascii=False, indent=2) + "\n", mode=0o600)
+        return report
 
     threshold = cfg.guard.error_threshold
     if failures < threshold:
-        return GuardReport(
+        report = GuardReport(
             "ok",
             f"CF proxy failed: {failures} < {threshold}",
             failures,
             threshold,
             log_path=str(log_path),
         )
+        if watchdog_report is not None:
+            _save_event(home, watchdog_report, extra=watchdog_extra)
+            return watchdog_report
+        if watchdog_extra:
+            _save_event(home, report, extra=watchdog_extra)
+        return report
 
     tester = tls_test or (
         lambda: cfdomains.test_domains(
@@ -430,7 +662,7 @@ def check_guard(
     results = tester()
     tls_ok = bool(results) and all(ok for _, ok, _ in results)
     if tls_ok:
-        return GuardReport(
+        report = GuardReport(
             "warn",
             f"{failures} ошибок за окно, но TLS-тест проходит — прокси не останавливаем",
             failures,
@@ -438,6 +670,23 @@ def check_guard(
             tls_ok=True,
             log_path=str(log_path),
         )
+        if watchdog_report is not None:
+            watchdog_report = GuardReport(
+                watchdog_report.status,
+                watchdog_report.detail + "; " + report.detail,
+                failures,
+                threshold,
+                tls_ok=True,
+                log_path=str(log_path),
+                watchdog_status=watchdog_report.watchdog_status,
+                watchdog_restarted=watchdog_report.watchdog_restarted,
+                watchdog_failures=watchdog_report.watchdog_failures,
+            )
+            _save_event(home, watchdog_report, extra=watchdog_extra)
+            return watchdog_report
+        if watchdog_extra:
+            _save_event(home, report, extra=watchdog_extra)
+        return report
 
     stopper = stop_service or (
         lambda: util.run(["systemctl", "--user", "stop", tgws.UNIT_NAME], check=False, timeout=30)
@@ -462,5 +711,8 @@ def check_guard(
         stopped=stopped,
         log_path=str(log_path),
     )
-    _save_event(home, report)
+    if watchdog_extra:
+        _save_event(home, report, extra=watchdog_extra)
+    else:
+        _save_event(home, report)
     return report

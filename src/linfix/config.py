@@ -59,6 +59,7 @@ class GuardConfig:
     enabled: bool = True
     window_seconds: int = 60
     error_threshold: int = 20
+    tgws_watchdog: bool = False
 
 
 @dataclass(frozen=True)
@@ -139,13 +140,17 @@ def _warn_unknown(section: dict[str, Any], section_name: str, known: set[str], w
 
 
 def set_guard_enabled(text: str, enabled: bool) -> str:
-    """Вернуть текст конфига с изменённым ``[guard] enabled``.
+    """Вернуть текст конфига с изменённым ``[guard] enabled``."""
+    return set_guard_setting(text, "enabled", "true" if enabled else "false")
+
+
+def set_guard_setting(text: str, key: str, value: str) -> str:
+    """Вернуть текст конфига с изменённым ключом секции ``[guard]``.
 
     Сохраняет комментарии и остальные ключи; при отсутствии секции добавляет
-    её в конец. Используется helper'ом для ``linfix guard on|off``.
+    её в конец. Используется helper'ом для привилегированных действий guard.
     """
 
-    value = "true" if enabled else "false"
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
 
@@ -164,18 +169,20 @@ def set_guard_enabled(text: str, enabled: bool) -> str:
         if text and not text.endswith(("\n", "\r")):
             text += newline
         separator = "" if not text else newline
-        return f"{text}{separator}[guard]{newline}enabled = {value}{newline}"
+        return f"{text}{separator}[guard]{newline}{key} = {value}{newline}"
 
     for index in range(guard_start + 1, guard_end):
         stripped = lines[index].strip()
-        if stripped.startswith("enabled"):
-            indent = lines[index][: len(lines[index]) - len(lines[index].lstrip())]
-            lines[index] = f"{indent}enabled = {value}{newline}"
-            return "".join(lines)
+        if stripped.startswith(key):
+            prefix = stripped.split("=", 1)[0]
+            if prefix.strip() == key:
+                indent = lines[index][: len(lines[index]) - len(lines[index].lstrip())]
+                lines[index] = f"{indent}{key} = {value}{newline}"
+                return "".join(lines)
 
     header = lines[guard_start]
     header_newline = "\r\n" if header.endswith("\r\n") else newline
-    lines.insert(guard_start + 1, f"enabled = {value}{header_newline}")
+    lines.insert(guard_start + 1, f"{key} = {value}{header_newline}")
     return "".join(lines)
 
 
@@ -269,7 +276,7 @@ def load_config(path: str | Path | None = None) -> Config:
         warnings,
     )
     _warn_unknown(lists_raw, "lists", {"cf_domains_url", "update_days", "marker"}, warnings)
-    _warn_unknown(guard_raw, "guard", {"enabled", "window_seconds", "error_threshold"}, warnings)
+    _warn_unknown(guard_raw, "guard", {"enabled", "window_seconds", "error_threshold", "tgws_watchdog"}, warnings)
     _warn_unknown(blockcheck_raw, "blockcheck", {"domains"}, warnings)
     _warn_unknown(profiles_raw, "profiles", {"enabled"}, warnings)
     for key in sorted(set(raw) - {"general", "zapret", "tgws", "lists", "guard", "blockcheck", "profiles"}):
@@ -318,6 +325,9 @@ def load_config(path: str | Path | None = None) -> Config:
         ),
         error_threshold=_get_typed(
             guard_raw, "guard", "error_threshold", guard_defaults.error_threshold, warnings
+        ),
+        tgws_watchdog=_get_typed(
+            guard_raw, "guard", "tgws_watchdog", guard_defaults.tgws_watchdog, warnings
         ),
     )
     raw_domains = blockcheck_raw.get("domains")

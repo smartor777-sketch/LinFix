@@ -43,6 +43,34 @@ _TAB_CSS = """
     padding: 8px;
 }
 
+/* Компактные современные переключатели. */
+switch {
+    background-image: none;
+    min-width: 38px;
+    min-height: 20px;
+    margin: 2px 0;
+    padding: 0;
+    border-radius: 10px;
+    background-color: #d7dbe0;
+    border: none;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+switch:checked {
+    background-color: #3b82f6;
+    box-shadow: none;
+}
+switch slider {
+    background-image: none;
+    min-width: 14px;
+    min-height: 14px;
+    margin: 3px;
+    padding: 0;
+    border-radius: 999px;
+    background-color: #ffffff;
+    border: none;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
 /* Заголовок раздела и заголовки карточек — жирным, чтобы структура
    читалась с первого взгляда, не вчитываясь в текст. */
 .screen-title {
@@ -58,6 +86,23 @@ _TAB_CSS = """
 /* Подзаголовок внутри раздела: «Показать:», «Текущая», «Профили desync». */
 .section-title {
     font-weight: bold;
+}
+
+/* Кнопка сохранения настроек: компактная, по центру, заметная. */
+.save-button {
+    background-image: none;
+    background-color: #dff3e3;
+    color: #1f6b3b;
+    border: 1px solid #8bc89b;
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-weight: bold;
+}
+.save-button:hover {
+    background-color: #cfead5;
+}
+.save-button:active {
+    background-color: #bfdcbc;
 }
 
 /* Строка стратегий на «Диагностике» — чуть крупнее и с цветовыми акцентами. */

@@ -420,6 +420,18 @@ def toggle_guard(cfg: Config, enabled: bool) -> tuple[int, dict[str, object]]:
     return code, payload
 
 
+def set_tgws_watchdog(enabled: bool) -> tuple[int, dict[str, object]]:
+    """Включить/выключить Telegram-watchdog в конфиге guard."""
+
+    try:
+        return util.run_helper(
+            "config.guard.watchdog",
+            ["--enabled", "on" if enabled else "off", "--config", str(DEFAULT_CONFIG_PATH)],
+        )
+    except util.NetfixError as exc:
+        return EXIT_NO_RIGHTS, {"ok": False, "error": str(exc)}
+
+
 def connect_telegram(cfg: Config) -> str | None:
     """Ссылка для Telegram (tg://proxy)."""
 
