@@ -9,6 +9,7 @@ from .i18n import _
 from .screens import (
     DoctorScreen,
     DomainsScreen,
+    HelpScreen,
     HostlistScreen,
     LogsScreen,
     SettingsScreen,
@@ -26,6 +27,7 @@ PAGES: list[tuple[str, str]] = [
     ("doctor", _("Диагностика")),
     ("settings", _("Настройки")),
     ("logs", _("Логи")),
+    ("help", _("Справка")),
 ]
 
 # Активная вкладка должна быть визуально очевидна, иначе легко спутать
@@ -194,6 +196,7 @@ class NetFixWindow(Gtk.ApplicationWindow):
             DoctorScreen,
             SettingsScreen,
             LogsScreen,
+            HelpScreen,
         ]
         for (key, label), screen_class in zip(PAGES, screen_classes):
             screen = screen_class(app)

@@ -347,7 +347,7 @@ linfix guard on|off   # переключить
 ### Из .deb
 
 ```bash
-sudo apt install ./linfix_0.6.31_all.deb
+sudo apt install ./linfix_0.6.32_all.deb
 ```
 
 Затем запустите **LinFix** из меню (или `linfix-gui`), откройте

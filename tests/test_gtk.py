@@ -60,12 +60,13 @@ class AppTests(unittest.TestCase):
         app.do_activate()
         self.assertIsNotNone(app.window)
         self.assertIsNotNone(app.tray)
-        self.assertEqual(app.window.notebook.get_n_pages(), 8)
+        self.assertEqual(app.window.notebook.get_n_pages(), 9)
         self.assertEqual(
             sorted(app.window.screens),
             [
                 "doctor",
                 "domains",
+                "help",
                 "hostlist",
                 "logs",
                 "settings",
@@ -144,6 +145,7 @@ class AppTests(unittest.TestCase):
                 "Диагностика",
                 "Настройки",
                 "Логи",
+                "Справка",
             ],
         )
         self.assertEqual(
