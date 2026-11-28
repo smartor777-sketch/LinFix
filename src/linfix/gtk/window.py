@@ -64,7 +64,8 @@ button.link:hover label {
 button {
     background-image: none;
     background-color: #d2d6db;
-    border-color: #b8bdc4;
+    color: #1f1f1f;
+    border: 1px solid #b8bdc4;
     box-shadow: none;
 }
 button:hover {
@@ -194,6 +195,44 @@ switch slider {
 """
 
 
+_DARK_BUTTON_CSS = """
+button {
+    background-image: none;
+    background-color: #3b4047;
+    color: #e8e8e8;
+    border: 1px solid #5a616b;
+    box-shadow: none;
+}
+button:hover {
+    background-color: #454b53;
+}
+button:active {
+    background-color: #505761;
+}
+button:disabled {
+    opacity: 0.55;
+}
+"""
+_dark_button_provider: Gtk.CssProvider | None = None
+
+
+def _is_dark_theme() -> bool:
+    settings = Gtk.Settings.get_default()
+    if settings is None:
+        return False
+    try:
+        prefer = settings.get_property("gtk-application-prefer-dark-theme")
+    except Exception:
+        prefer = False
+    if bool(prefer):
+        return True
+    try:
+        name = (settings.get_property("gtk-theme-name") or "").lower()
+    except Exception:
+        name = ""
+    return "dark" in name
+
+
 def _install_tab_css() -> None:
     screen = Gdk.Screen.get_default()
     if screen is None:
@@ -203,6 +242,27 @@ def _install_tab_css() -> None:
     Gtk.StyleContext.add_provider_for_screen(
         screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
     )
+
+    global _dark_button_provider
+    if _dark_button_provider is None:
+        _dark_button_provider = Gtk.CssProvider()
+        _dark_button_provider.load_from_data(_DARK_BUTTON_CSS.encode())
+
+    def apply_dark(*_args) -> None:
+        Gtk.StyleContext.remove_provider_for_screen(screen, _dark_button_provider)
+        if _is_dark_theme():
+            Gtk.StyleContext.add_provider_for_screen(
+                screen, _dark_button_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+            )
+
+    apply_dark()
+    settings = Gtk.Settings.get_default()
+    if settings is not None:
+        for prop in ("gtk-application-prefer-dark-theme", "gtk-theme-name"):
+            try:
+                settings.connect(f"notify::{prop}", apply_dark)
+            except Exception:
+                pass
 
 
 class NetFixWindow(Gtk.ApplicationWindow):
