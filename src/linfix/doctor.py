@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-from . import cfdomains, guard, state, util, zapret
+from . import cfdomains, guard, state, util, videocheck, zapret
 from .cfdomains import FALLBACK_DOMAINS
 from .config import Config
 # Живое состояние сети живёт в netstate: guard и doctor должны видеть
@@ -352,6 +352,41 @@ def _tls_check(cfg: Config, timeout: float = 3.0) -> Check:
     )
 
 
+def _youtube_video_check(timeout: float = 8.0) -> Check:
+    """Реальный видеопоток YouTube: player API + 128 КБ видео."""
+
+    try:
+        probe = videocheck.probe_video(timeout=timeout)
+    except Exception as exc:  # noqa: BLE001 — диагностика не должна падать
+        return Check(
+            "youtube.video",
+            "YouTube: видеопоток",
+            WARN,
+            f"проверка не выполнена: {exc}",
+            "linfix youtube check",
+        )
+
+    detail = probe.detail
+    if probe.ok:
+        return Check("youtube.video", "YouTube: видеопоток", PASS, detail)
+
+    if probe.status in {"player_error", "playability"}:
+        return Check(
+            "youtube.video",
+            "YouTube: видеопоток",
+            WARN,
+            detail,
+            "Повторите позже: YouTube API может быть недоступен или запросить подтверждение",
+        )
+    return Check(
+        "youtube.video",
+        "YouTube: видеопоток",
+        FAIL,
+        detail,
+        "Проверьте профиль: linfix youtube status; попробуйте ALT9/ALT11",
+    )
+
+
 def _telegram_check(cfg: Config) -> Check:
     completed = util.run(["ss", "-tn"], check=False, timeout=10)
     count = 0
@@ -619,6 +654,7 @@ def run_doctor(
     checks.append(_state_check(cfg))
     if tls:
         checks.append(_tls_check(cfg, tls_timeout))
+        checks.append(_youtube_video_check(max(tls_timeout, 8.0)))
     checks.extend(_tgws_checks(cfg))
     checks.append(_telegram_check(cfg))
     checks.append(_route_check())

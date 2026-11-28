@@ -23,6 +23,7 @@ from . import (
     tgws,
     updates,
     util,
+    videocheck,
     youtube,
     zapret,
 )
@@ -867,6 +868,14 @@ def set_youtube_profile(profile: str) -> tuple[int, dict[str, object]]:
     """Включить ``alt9`` / ``alt11`` или выключить профиль YouTube."""
 
     return util.run_helper("youtube.set_profile", ["--profile", profile], timeout=120)
+
+
+def check_youtube_video(
+    *, timeout: float = videocheck.DEFAULT_TIMEOUT
+) -> dict[str, object]:
+    """Проверить реальный видеопоток YouTube (без root)."""
+
+    return videocheck.probe_report(timeout=timeout)
 
 
 def update_domains(

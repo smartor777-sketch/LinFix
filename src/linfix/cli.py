@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, api, cfdomains, cfprofile, doctor, guard, profiles, state, tgws, util, youtube, zapret
+from . import __version__, api, cfdomains, cfprofile, doctor, guard, profiles, state, tgws, util, videocheck, youtube, zapret
 from .config import Config, ConfigError, load_config
 
 EXIT_OK = 0
@@ -1292,6 +1292,25 @@ def cmd_youtube(args: argparse.Namespace) -> int:
                 print("ВНИМАНИЕ: конфиг zapret2 перезаписан — запустите linfix update")
         return EXIT_OK
 
+    if args.youtube_command == "check":
+        timeout = float(getattr(args, "timeout", videocheck.DEFAULT_TIMEOUT))
+        probe = videocheck.probe_report(timeout=timeout)
+        if getattr(args, "json", False):
+            print(json.dumps(probe, ensure_ascii=False, indent=2))
+        else:
+            status = "OK" if probe.get("ok") else "FAIL"
+            print(f"YouTube video: {status}")
+            print(str(probe.get("detail") or ""))
+            host = probe.get("stream_host")
+            if host:
+                extra = f"host {host}"
+                if probe.get("first_byte_ms") is not None:
+                    extra += f", первый байт {probe['first_byte_ms']} мс"
+                if probe.get("speed_kbps"):
+                    extra += f", {float(probe['speed_kbps']):.0f} кбит/с"
+                print(extra)
+        return EXIT_OK if probe.get("ok") else EXIT_CHECK_FAILED
+
     profile = "on" if args.youtube_command == "on" else args.youtube_command
     try:
         code, payload = util.run_helper("youtube.set_profile", ["--profile", profile], timeout=120)
@@ -1445,6 +1464,14 @@ def build_parser() -> argparse.ArgumentParser:
     youtube_sub = p_youtube.add_subparsers(dest="youtube_command", required=True)
     p_yt_status = youtube_sub.add_parser("status", help="состояние профиля")
     p_yt_status.add_argument("--json", action="store_true", help="JSON для GUI")
+    p_yt_check = youtube_sub.add_parser("check", help="проверить реальный видеопоток")
+    p_yt_check.add_argument("--json", action="store_true", help="JSON для GUI")
+    p_yt_check.add_argument(
+        "--timeout",
+        type=float,
+        default=videocheck.DEFAULT_TIMEOUT,
+        help="таймаут проверки, секунды",
+    )
     youtube_sub.add_parser("alt9", help="hostfakesplit + ts (рекомендуемый)")
     youtube_sub.add_parser("alt11", help="fake ClientHello + multisplit (резерв)")
     youtube_sub.add_parser("on", help="синоним alt9")

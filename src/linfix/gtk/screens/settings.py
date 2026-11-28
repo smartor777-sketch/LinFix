@@ -92,9 +92,24 @@ class SettingsScreen:
         self.youtube_button = common.button(
             _("Применить YouTube"), lambda _: self.apply_youtube()
         )
+        self.youtube_check_button = common.button(
+            _("Проверить видео"), lambda _: self.check_youtube_video()
+        )
+        yt_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        common.pack(yt_buttons, self.youtube_button)
+        common.pack(yt_buttons, self.youtube_check_button)
         attach(9, self.youtube_combo, _("Профиль YouTube:"))
-        self.grid.attach(self.youtube_button, 2, 9, 1, 1)
+        self.grid.attach(yt_buttons, 2, 9, 1, 1)
         self.grid.attach(self.youtube_status, 1, 10, 2, 1)
+        self.youtube_hint = common.label(
+            _(
+                "Проверка идёт по текущему применённому профилю. "
+                "Чтобы проверить выбранный в списке: нажмите «Применить YouTube», "
+                "затем «Проверить видео»."
+            ),
+            wrap=True,
+        )
+        self.grid.attach(self.youtube_hint, 1, 11, 2, 1)
 
         # Показываем последствия выбора сразу, не дожидаясь «Сохранить».
         self.mode_combo.connect("changed", self._on_mode_changed)
@@ -215,6 +230,35 @@ class SettingsScreen:
             on_done=done,
             on_error=self._op_error,
         )
+
+    def check_youtube_video(self) -> None:
+        self.youtube_check_button.set_sensitive(False)
+        self.youtube_check_button.set_label(_("⏳ Проверяю…"))
+
+        def job():
+            return api.check_youtube_video()
+
+        def done(probe) -> None:
+            self.youtube_check_button.set_sensitive(True)
+            self.youtube_check_button.set_label(_("Проверить видео"))
+            if not isinstance(probe, dict):
+                common.message(self.app, _("Неожиданный ответ проверки видео"))
+                return
+            detail = str(probe.get("detail") or "")
+            if probe.get("ok"):
+                common.toast(self.app, _("Видео: OK"))
+                self.youtube_status.set_text(detail)
+            else:
+                common.message(self.app, detail or _("Видео не загрузилось"))
+
+        def failed(exc: Exception) -> None:
+            self.youtube_check_button.set_sensitive(True)
+            self.youtube_check_button.set_label(_("Проверить видео"))
+            common.message(self.app, _("Ошибка проверки видео: {err}").format(err=exc))
+
+        from ..worker import run_in_thread
+
+        run_in_thread(job, on_done=done, on_error=failed)
 
     def on_shown(self) -> None:
         """При входе на вкладку подтянуть актуальный конфиг (мог измениться из CLI)."""
