@@ -29,7 +29,7 @@ class HelpScreen:
         dialog.set_website("https://github.com/smartor777-sketch/LinFix")
         dialog.set_website_label("github.com/smartor777-sketch/LinFix")
         dialog.set_license_type(Gtk.License.MIT_X11)
-        dialog.set_copyright("© LinFix Linux")
+        dialog.set_copyright("© LinFix")
         logo = Gtk.Image.new_from_icon_name("linfix", Gtk.IconSize.DIALOG)
         if logo.get_icon_name():
             dialog.set_logo_icon_name("linfix")
