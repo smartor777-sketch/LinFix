@@ -36,6 +36,7 @@ class SettingsScreen:
         self.font_size_combo.append("0", _("Системный"))
         for size in range(9, 25):
             self.font_size_combo.append(str(size), str(size))
+        self.font_size_combo.set_active(0)
         self.verbose_switch = common.switch(False)
         self.guard_switch = common.switch(False)
         self.tgws_watchdog_switch = common.switch(False)
