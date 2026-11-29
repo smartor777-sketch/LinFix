@@ -124,6 +124,11 @@ switch slider {
     font-size: 16px;
 }
 
+/* Курсивная подсказка сразу под заголовком экрана. */
+.hint-italic {
+    font-style: italic;
+}
+
 /* Кнопка сохранения настроек: компактная, по центру, заметная. */
 .save-button {
     background-image: none;

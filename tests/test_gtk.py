@@ -106,6 +106,13 @@ class AppTests(unittest.TestCase):
         self.assertEqual(doctor.store.get_n_columns(), 4)
         settings = app.window.screens["settings"]
         self.assertTrue(settings.port_entry.get_text())
+        self.assertEqual(
+            settings.save_hint.get_text(),
+            "Кнопка сохранения настроек - внизу страницы.",
+        )
+        self.assertTrue(
+            settings.save_hint.get_style_context().has_class("hint-italic")
+        )
 
         # Обычное окно: не должно висеть поверх всех приложений.
         self.assertEqual(
