@@ -22,6 +22,12 @@ class SettingsScreen:
         self.app = app
         self.box = common.screen_box(_("Настройки"))
 
+        self.save_hint = common.label(
+            _("Кнопка сохранения настроек - внизу страницы."),
+            css_class="hint-italic",
+        )
+        common.pack(self.box, self.save_hint)
+
         self.grid = Gtk.Grid()
         self.grid.set_column_spacing(8)
         self.grid.set_row_spacing(6)
