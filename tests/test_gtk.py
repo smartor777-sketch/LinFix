@@ -857,6 +857,54 @@ class FoundTableTests(unittest.TestCase):
         self.assertNotIsInstance(screen.found_scrolled, Gtk.ScrolledWindow)
 
 
+class DoctorModeTests(unittest.TestCase):
+    """Два режима «Диагностики» переключаются кнопками сверху."""
+
+    def _screen(self):
+        from linfix.gtk.app import NetFixApp
+
+        app = NetFixApp()
+        app.do_activate()
+        self.addCleanup(app.window.destroy)
+        return app.window.screens["doctor"]
+
+    def test_mode_buttons_are_first(self) -> None:
+        screen = self._screen()
+        children = screen.box.get_children()
+        # children[0] — заголовок экрана от common.screen_box().
+        self.assertIs(children[1], screen.mode_buttons)
+        self.assertIs(children[2], screen.mode_stack)
+        self.assertEqual(
+            [b.get_label() for b in screen.mode_buttons.get_children()],
+            ["Диагностика TgWsProxy", "Подбор стратегий (decync)"],
+        )
+
+    def test_default_mode_is_tgws(self) -> None:
+        screen = self._screen()
+        self.assertEqual(screen.mode_stack.get_visible_child_name(), "tgws")
+        self.assertTrue(
+            screen.tgws_mode_button.get_style_context().has_class("active")
+        )
+        self.assertFalse(
+            screen.strategy_mode_button.get_style_context().has_class("active")
+        )
+        self.assertIn(screen.net_buttons, screen.tgws_mode_box.get_children())
+        self.assertIn(screen.strategy_title, screen.strategy_mode_box.get_children())
+
+    def test_switching_modes(self) -> None:
+        screen = self._screen()
+        screen.strategy_mode_button.clicked()
+        self.assertEqual(screen.mode_stack.get_visible_child_name(), "strategy")
+        self.assertTrue(
+            screen.strategy_mode_button.get_style_context().has_class("active")
+        )
+        self.assertFalse(
+            screen.tgws_mode_button.get_style_context().has_class("active")
+        )
+        screen.tgws_mode_button.clicked()
+        self.assertEqual(screen.mode_stack.get_visible_child_name(), "tgws")
+
+
 class PickBlockTests(unittest.TestCase):
     """Блок подбора отделён от диагностики Telegram.
 
@@ -878,17 +926,16 @@ class PickBlockTests(unittest.TestCase):
 
     def test_pick_status_below_found_table(self) -> None:
         screen = self._screen()
-        children = screen.box.get_children()
+        strategy_children = screen.strategy_mode_box.get_children()
         self.assertLess(
-            children.index(screen.found_scrolled),
-            children.index(screen.pick_status),
+            strategy_children.index(screen.found_scrolled),
+            strategy_children.index(screen.pick_status),
             "статус подбора должен идти после таблицы",
         )
-        self.assertLess(
-            children.index(screen.verdict_label),
-            children.index(screen.strategy_title),
-            "диагностика Telegram должна быть выше блока подбора",
-        )
+        # Блоки разнесены по разным режимам: под кнопками нет смешанного
+        # содержимого, поэтому сравнивать их порядок в одном box больше нельзя.
+        self.assertIn(screen.verdict_label, screen.tgws_mode_box.get_children())
+        self.assertIn(screen.strategy_title, screen.strategy_mode_box.get_children())
 
     def test_seconds_field_default(self) -> None:
         screen = self._screen()
