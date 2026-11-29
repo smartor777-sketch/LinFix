@@ -111,7 +111,7 @@ switch slider {
 .screen-title {
     padding-left: 4px;
     font-weight: bold;
-    font-size: 19px;
+    font-size: 22px;
 }
 .card-title {
     font-weight: bold;
@@ -274,7 +274,17 @@ def apply_ui_font_size(size: int) -> None:
         _font_provider = None
     if size <= 0:
         return
-    css = f"* {{ font-size: {size}pt; }}".encode()
+    # Заголовки разделов должны оставаться крупнее обычного текста и при
+    # пользовательском размере шрифта: `* { font-size }` в этом же провайдере
+    # перекрывал бы базовый .screen-title из _TAB_CSS.
+    css = "\n".join(
+        (
+            f"* {{ font-size: {size}pt; }}",
+            f".screen-title {{ font-size: {min(size + 3, 30)}pt; }}",
+            f".card-title {{ font-size: {min(size + 1, 28)}pt; }}",
+            f".section-title {{ font-size: {min(size + 1, 28)}pt; }}",
+        )
+    ).encode()
     _font_provider = Gtk.CssProvider()
     _font_provider.load_from_data(css)
     Gtk.StyleContext.add_provider_for_screen(
