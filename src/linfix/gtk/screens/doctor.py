@@ -20,6 +20,41 @@ class DoctorScreen:
         self.app = app
         self.box = common.screen_box(_("Диагностика"))
 
+        # --- Два режима экрана: широкие кнопки сверху ------------------------
+        # Диагностика TgWsProxy и подбор desync раньше были перемешаны на одной
+        # странице. Теперь под кнопками остаётся только содержимое выбранного
+        # режима — так проще не потеряться в длинном списке проверок.
+        self.mode_buttons = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_bottom=8
+        )
+        self.mode_buttons.set_homogeneous(True)
+        self.mode_buttons.set_hexpand(True)
+        self.tgws_mode_button = common.button(
+            _("Диагностика TgWsProxy"),
+            lambda _: self.set_mode("tgws"),
+            css_class="tab-button",
+        )
+        self.strategy_mode_button = common.button(
+            _("Подбор стратегий (decync)"),
+            lambda _: self.set_mode("strategy"),
+            css_class="tab-button",
+        )
+        for mode_button in (self.tgws_mode_button, self.strategy_mode_button):
+            mode_button.set_hexpand(True)
+            common.pack(self.mode_buttons, mode_button)
+        common.pack(self.box, self.mode_buttons)
+
+        self.mode_stack = Gtk.Stack()
+        self.mode_stack.set_homogeneous(False)
+        self.mode_stack.set_hexpand(True)
+        self.tgws_mode_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.strategy_mode_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=6
+        )
+        self.mode_stack.add_named(self.tgws_mode_box, "tgws")
+        self.mode_stack.add_named(self.strategy_mode_box, "strategy")
+        common.pack(self.box, self.mode_stack)
+
         # --- Баннер проблемы: висячие IPv6-заглушки --------------------------
         # Стоит выше таблиц: если весь IPv6 уходит в blackhole, остальные
         # результаты проверок вводят в заблуждение, а причина — сверху.
@@ -40,7 +75,7 @@ class DoctorScreen:
         common.pack(self.banner_buttons, self.banner_button)
         common.pack(self.banner, self.banner_label)
         common.pack(self.banner, self.banner_buttons)
-        common.pack(self.box, self.banner)
+        common.pack(self.tgws_mode_box, self.banner)
 
         self.store = Gtk.ListStore(str, str, str, str)
         self.tree = common.table_from_store(
@@ -159,7 +194,6 @@ class DoctorScreen:
             _("Копировать стратегию"), lambda _: self.copy_selected_strategy()
         )
         common.pack(self.buttons, self.copy_strategy_button)
-        common.pack(self.buttons, common.button(_("Копировать отчёт"), lambda _: self.copy_report()))
 
         # Вердикт + рекомендации + сетевые проверки (по мотивам NetFix).
         self.verdict_label = common.label("", wrap=True, css_class="screen-title")
@@ -202,45 +236,82 @@ class DoctorScreen:
         self._pick_start: float | None = None
         self._pick_timer: int | None = None
 
-        # Порядок: сначала диагностика со своими результатами, затем
-        # пояснение и кнопки подбора, затем профили и общий отчёт.
-        common.pack(self.box, self.net_buttons)
-        common.pack(self.box, self.net_caption)
-        common.pack(self.box, self.verdict_label)
-        common.pack(self.box, self.net_hint)
-        common.pack(self.box, self.net_scrolled)
-        common.pack(self.box, self.reco_label)
+        # Порядок внутри режимов: у диагностики — прогон, история и общий
+        # отчёт; у подбора — пояснение, кнопки, таблица и профили desync.
+        common.pack(self.tgws_mode_box, self.net_buttons)
+        common.pack(self.tgws_mode_box, self.net_caption)
+        common.pack(self.tgws_mode_box, self.verdict_label)
+        common.pack(self.tgws_mode_box, self.net_hint)
+        common.pack(self.tgws_mode_box, self.net_scrolled)
+        common.pack(self.tgws_mode_box, self.reco_label)
+        # «Копировать отчёт» относится к таблице проверок, поэтому живой рядом
+        # с ней, а не в блоке подбора стратегий.
+        self.report_buttons = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=8
+        )
+        self.copy_report_button = common.button(
+            _("Копировать отчёт"), lambda _: self.copy_report()
+        )
+        common.pack(self.report_buttons, self.copy_report_button)
+        common.pack(self.tgws_mode_box, self.report_buttons)
+        common.pack(self.tgws_mode_box, self.scrolled)
 
-        common.pack(self.box, self.strategy_title)
-        common.pack(self.box, self.strategy_caption)
-        common.pack(self.box, self.buttons)
-        common.pack(self.box, self.found_hint)
-        common.pack(self.box, self.found_scrolled)
+        common.pack(self.strategy_mode_box, self.strategy_title)
+        common.pack(self.strategy_mode_box, self.strategy_caption)
+        common.pack(self.strategy_mode_box, self.buttons)
+        common.pack(self.strategy_mode_box, self.found_hint)
+        common.pack(self.strategy_mode_box, self.found_scrolled)
         # Отдельный label для подбора: `verdict_label` принадлежит диагностике
         # Telegram, и писать в него результаты подбора нельзя — они перемешивались.
         self.pick_status = common.label("", wrap=True)
-        common.pack(self.box, self.pick_status)
+        common.pack(self.strategy_mode_box, self.pick_status)
         # Краткая информация по стратегиям — отдельной строкой под кнопками,
         # а не между «Подобрать стратегию» и «Отмена подбора».
         self.current_title = common.label(_("Текущая:"), css_class="section-title")
         self.strat_label = common.label("—", css_class="strategy-info")
         self.strat_label.set_margin_bottom(2)
-        common.pack(self.box, self.current_title)
-        common.pack(self.box, self.strat_label)
+        common.pack(self.strategy_mode_box, self.current_title)
+        common.pack(self.strategy_mode_box, self.strat_label)
 
-        common.pack(self.box, self.profile_title)
-        common.pack(self.box, self.profile_note)
-        common.pack(self.box, self.profile_scrolled)
-        common.pack(self.box, self.scrolled)
+        common.pack(self.strategy_mode_box, self.profile_title)
+        common.pack(self.strategy_mode_box, self.profile_note)
+        common.pack(self.strategy_mode_box, self.profile_scrolled)
         self.last_report = None
         # Результат подбора живёт только в памяти этого запуска GUI:
         # старые ошибки blockcheck не должны видеть при следующем старте.
         self._pick_result: blockcheck.BlockcheckResult | None = None
         self._verified: list[dict] = []
         self._history: list[netdiag_history.HistoryEntry] = []
+        self.set_mode("tgws")
         self.refresh()
         self.refresh_profiles()
         self.refresh_netdiag_history()
+
+    def set_mode(self, mode: str) -> None:
+        """Показать только выбранный режим диагностики."""
+
+        if mode not in ("tgws", "strategy"):
+            return
+        self.mode = mode
+        self.mode_stack.set_visible_child_name(mode)
+        for name, button in (
+            ("tgws", self.tgws_mode_button),
+            ("strategy", self.strategy_mode_button),
+        ):
+            context = button.get_style_context()
+            if name == mode:
+                context.add_class("active")
+            else:
+                context.remove_class("active")
+        # При переключении возвращаемся наверх: длинная страница иначе
+        # остаётся на той же прокрутке, и кажется, что содержимое не поменялось.
+        window = getattr(self.app, "window", None)
+        # Во время создания окна ещё нет ScrolledWindow — в этот момент
+        # прокручивать нечего, и GLib-колбэки ссылались бы на незаданный атрибут.
+        if getattr(window, "scrolled", None) is not None:
+            scroll = getattr(window, "scroll_to_top", None)
+            if callable(scroll):
+                scroll()
 
     def _stop_pick_timer(self) -> None:
         if self._pick_timer is not None:
@@ -527,7 +598,6 @@ class DoctorScreen:
             self._fill_found_table(strategies, best)
             lines = [
                 _("Найдено стратегий: {n}").format(n=len(strategies)),
-                _("Выберите строку в таблице и нажмите «Применить выбранную»."),
                 "",
             ]
             if timed_out:
@@ -540,16 +610,20 @@ class DoctorScreen:
                 lines.append("")
             lines.append(
                 _(
-                    "Скопируйте нужную строку и вставьте в NFQWS2_OPT файла "
-                    "config (заменив строку своего профиля), затем перезапустите "
-                    "zapret. LinFix конфиг не меняет — правка остаётся за вами."
+                    "Выберите строку в таблице и нажмите «Применить выбранную»: "
+                    "LinFix сам изменит конфиг zapret и сохранит прежний вариант "
+                    "в резервную копию. Ручная вставка в NFQWS2_OPT не нужна; "
+                    "«Копировать стратегию» остаётся только для продвинутых случаев."
                 )
             )
             self.pick_status.set_text("\n".join(lines))
-            # Появился кандидат — можно проверить его качество.
+            # Появился кандидат — можно проверить его качество и применить.
             self.verify_button.set_no_show_all(False)
             self.verify_button.set_visible(True)
             self.verify_button.set_sensitive(True)
+            self.apply_button.set_no_show_all(False)
+            self.apply_button.set_visible(True)
+            self.apply_button.set_sensitive(True)
             self._refresh_strategy_info()
             common.toast(
                 self.app,
@@ -692,20 +766,26 @@ class DoctorScreen:
             lines.append("")
             if best:
                 lines.append(
-                    _("Лучшая по медиа выбрана — можно применить её кнопкой ниже.")
+                    _(
+                        "Лучшая по медиа выбрана — можно применить её кнопкой "
+                        "«Применить выбранную»."
+                    )
                 )
-                self.apply_button.set_no_show_all(False)
-                self.apply_button.set_visible(True)
-                self.apply_button.set_sensitive(True)
             else:
                 lines.append(
                     _(
                         "Ни одна не прошла тело целиком: у вашего провайдера они "
                         "открывают заголовки, но ломают передачу. Это ровно тот "
-                        "случай, когда одноразовый GET обманывает."
+                        "случай, когда одноразовый GET обманывает. Применять "
+                        "такую стратегию можно только на свой страх и риск "
+                        "(в диалоге будет предупреждение)."
                     )
                 )
-                self.apply_button.set_visible(False)
+            # Кнопка применения остаётся доступной и после проверки: выбор
+            # всё равно за пользователем, а предупреждение покажет риск.
+            self.apply_button.set_no_show_all(False)
+            self.apply_button.set_visible(True)
+            self.apply_button.set_sensitive(True)
             self.pick_status.set_text("\n".join(lines))
 
         def failed(exc: Exception) -> None:
