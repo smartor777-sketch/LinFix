@@ -111,16 +111,17 @@ switch slider {
 .screen-title {
     padding-left: 4px;
     font-weight: bold;
-    font-size: 17px;
+    font-size: 19px;
 }
 .card-title {
     font-weight: bold;
-    font-size: 15px;
+    font-size: 17px;
 }
 
 /* Подзаголовок внутри раздела: «Показать:», «Текущая», «Профили desync». */
 .section-title {
     font-weight: bold;
+    font-size: 16px;
 }
 
 /* Кнопка сохранения настроек: компактная, по центру, заметная. */
