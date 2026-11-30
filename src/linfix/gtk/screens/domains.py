@@ -61,6 +61,24 @@ class DomainsScreen:
         common.pack(rotation_row, self.rotation_apply)
         self._rotation_mode: str | None = None
 
+        # P5: per-network memory for a working CF domain + DNS context.
+        # Only hashes are shown; SSID/MAC/resolver/UUID are never rendered.
+        self.memory_title = common.label(_("Память CF-доменов по сети"), css_class="section-title")
+        self.memory_label = common.label(_("—"), wrap=True)
+        self.memory_name_entry = common.entry()
+        self.memory_name_entry.set_placeholder_text(_("Название сети: Домашний, Мобильный, Кафе…"))
+        self.memory_rename_button = common.button(_("Сохранить название"), self.rename_memory)
+        self.memory_reset_button = common.button(_("Сбросить память CF-доменов"), self.reset_memory)
+        self.memory_forget_button = common.button(_("Забыть эту сеть"), self.forget_memory)
+        self.memory_suggestions = common.label(
+            _("Разные сети можно называть по-разному: Домашний, Мобильный, Кафе или любое своё имя."), wrap=True
+        )
+        memory_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        common.pack(memory_row, self.memory_name_entry)
+        common.pack(memory_row, self.memory_rename_button)
+        common.pack(memory_row, self.memory_forget_button)
+        common.pack(memory_row, self.memory_reset_button)
+
         # Кнопки — до списка, как привычнее: действие → результат.
         # Gtk.Box не переносит детей: шесть кнопок в ряд требуют ~985 px и
         # при узком окне растягивают Notebook, из-за чего пропадает левый
@@ -117,6 +135,10 @@ class DomainsScreen:
         common.pack(self.box, source_row)
         common.pack(self.box, self.info)
         common.pack(self.box, self.note)
+        common.pack(self.box, self.memory_title)
+        common.pack(self.box, self.memory_label)
+        common.pack(self.box, memory_row)
+        common.pack(self.box, self.memory_suggestions)
         common.pack(self.box, self.buttons)
         common.pack_expand(self.box, self.scrolled)
 
@@ -124,11 +146,13 @@ class DomainsScreen:
         self._payload: dict[str, object] = {}
         self._sync_buttons()
         self.refresh()
+        self.refresh_memory()
 
     # ------------------------------------------------------------------
 
     def on_shown(self) -> None:
         self.refresh()
+        self.refresh_memory()
 
     def _on_source_changed(self, _combo=None) -> None:
         source = self.source_combo.get_active_id() or SOURCE_GITHUB
@@ -198,6 +222,80 @@ class DomainsScreen:
             self._update_info()
 
         run_in_thread(job, on_done=done)
+
+    def refresh_memory(self) -> None:
+        def done(result) -> None:
+            code, payload = result
+            if code != api.EXIT_OK or payload.get("ok") is False:
+                self.memory_label.set_text(str(payload.get("error") or _("Не удалось прочитать память")))
+                return
+            remembered = payload.get("remembered") or {}
+            network_name = payload.get("name") or _("сеть без названия")
+            domain = remembered.get("cf_domain") or _("нет")
+            checked = remembered.get("checked_at") or _("никогда")
+            self.memory_label.set_text(
+                _("Сеть: {name}; запомненный CF-домен: {domain}; проверен: {checked}").format(
+                    name=network_name, domain=domain, checked=checked
+                )
+            )
+            suggestions = ", ".join(payload.get("suggested_names") or [])
+            self.memory_suggestions.set_text(
+                _("Разные сети можно называть по-разному: Домашний, Мобильный, Кафе… Подсказки: {names}").format(names=suggestions)
+            )
+            self.memory_name_entry.set_text(str(payload.get("name") or ""))
+
+        run_in_thread(api.cfmemory_status, on_done=done)
+
+    def rename_memory(self, _button=None) -> None:
+        name = self.memory_name_entry.get_text().strip()
+        if not name:
+            common.toast(self.app, _("Введите название сети"))
+            return
+
+        def done(result) -> None:
+            code, payload = result
+            if code == api.EXIT_OK and payload.get("ok"):
+                common.toast(self.app, _("Название сети сохранено"))
+                self.refresh_memory()
+            else:
+                common.message(self.app, str(payload.get("error") or _("Не удалось сохранить название")))
+
+        run_in_thread(lambda: api.cfmemory_rename(name), on_done=done)
+
+    def forget_memory(self, _button=None) -> None:
+        def done(result) -> None:
+            code, payload = result
+            if code == api.EXIT_OK and payload.get("ok"):
+                common.toast(self.app, _("Сеть забыта"))
+                self.refresh_memory()
+            else:
+                common.message(self.app, str(payload.get("error") or _("Не удалось забыть сеть")))
+
+        run_in_thread(api.cfmemory_forget, on_done=done)
+
+    def reset_memory(self, _button=None) -> None:
+        confirm = Gtk.MessageDialog(
+            transient_for=self.app.window,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.OK_CANCEL,
+            text=_("Сбросить всю память CF-доменов?"),
+        )
+        confirm.format_secondary_text(_("Перед сбросом будет создан бэкап. Кэш — только оптимизация, обычный подбор останется."))
+        response = confirm.run()
+        confirm.destroy()
+        if response != Gtk.ResponseType.OK:
+            return
+
+        def done(result) -> None:
+            code, payload = result
+            if code == api.EXIT_OK and payload.get("ok"):
+                common.message(self.app, _("Память CF-доменов сброшена. Бэкап сохранён рядом с файлом кэша."))
+                self.refresh_memory()
+            else:
+                common.message(self.app, str(payload.get("error") or _("Не удалось сбросить память")))
+
+        run_in_thread(lambda: api.cfmemory_reset(all_networks=True), on_done=done)
 
     def _update_info(self) -> None:
         payload = self._payload or {}

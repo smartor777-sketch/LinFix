@@ -1398,6 +1398,55 @@ def cmd_youtube(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_cf_memory(cfg: Config, args: argparse.Namespace) -> int:
+    """P5 CF-domain memory: list, rename, manual reset and advanced remember."""
+
+    command = args.memory_command
+    as_json = bool(getattr(args, "json", False))
+    if command == "list":
+        code, payload = api.cfmemory_status()
+    elif command == "name":
+        code, payload = api.cfmemory_rename(args.name)
+    elif command == "remember":
+        code, payload = api.cfmemory_remember(
+            args.domain, name=getattr(args, "name", None), ttl_seconds=args.ttl
+        )
+    elif command == "reset":
+        code, payload = api.cfmemory_reset(all_networks=not args.current)
+    elif command == "forget":
+        code, payload = api.cfmemory_forget()
+    else:
+        return _not_implemented(f"linfix domains memory {command}", "P5")
+
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return code
+    if payload.get("ok") is False:
+        print(f"ОШИБКА: {payload.get('error') or 'неизвестная ошибка'}", file=sys.stderr)
+        return code
+
+    if command == "list":
+        remembered = payload.get("remembered") or {}
+        print(f"Сеть: {payload.get('name') or '—'}")
+        print(f"network_key: {payload.get('network_key')}")
+        print(f"dns_fingerprint: {payload.get('dns_fingerprint')}")
+        print(f"Запомненный CF-домен: {remembered.get('cf_domain') or '—'}")
+        print(f"Записей в кэше: {payload.get('entries', 0)}; TTL: {payload.get('ttl_seconds', 0)} с")
+        print(f"Можно назвать: {', '.join(payload.get('suggested_names') or [])}")
+        print(f"Файл: {payload.get('cache_path')}")
+    elif command == "name":
+        print(f"Сеть сохранена как «{payload.get('name')}»; записей: {payload.get('touched', 0)}")
+    elif command == "remember":
+        print(f"CF-домен сохранён; он всё равно будет перепроверен перед использованием. Файл: {payload.get('cache_path')}")
+    elif command == "reset":
+        print(f"Память CF-доменов сброшена; удалено записей: {payload.get('removed', 0)}")
+        for backup in payload.get("backups") or []:
+            print(f"Бэкап: {backup}")
+    elif command == "forget":
+        print("Записи текущей сети удалены" if payload.get("forgotten") else "Для текущей сети нечего удалять")
+    return code
+
+
 # parser
 # ---------------------------------------------------------------------------
 
@@ -1449,6 +1498,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_cf_profile.add_argument("--json", action="store_true", help="JSON для GUI")
     p_cf_profile.add_argument("--timeout", type=float, default=8.0, help="таймаут проверки, секунды")
+
+    p_memory = domains_sub.add_parser("memory", help="P5: память рабочего CF-домена по сети и DNS")
+    memory_sub = p_memory.add_subparsers(dest="memory_command", required=True)
+    p_memory_list = memory_sub.add_parser("list", help="показать текущую сеть, DNS и запомненный домен")
+    p_memory_list.add_argument("--json", action="store_true")
+    p_memory_name = memory_sub.add_parser("name", help="назвать текущую сеть: Домашний, Мобильный, Кафе…")
+    p_memory_name.add_argument("name")
+    p_memory_name.add_argument("--json", action="store_true")
+    p_memory_remember = memory_sub.add_parser("remember", help="advanced: сохранить домен; он будет перепроверен")
+    p_memory_remember.add_argument("--domain", required=True)
+    p_memory_remember.add_argument("--name")
+    p_memory_remember.add_argument("--ttl", type=int, default=86400)
+    p_memory_remember.add_argument("--json", action="store_true")
+    p_memory_reset = memory_sub.add_parser("reset", help="сбросить память с бэкапом")
+    p_memory_reset.add_argument("--current", action="store_true", help="только текущую сеть, а не всю память")
+    p_memory_reset.add_argument("--json", action="store_true")
+    p_memory_forget = memory_sub.add_parser("forget", help="забыть только текущую сеть")
+    p_memory_forget.add_argument("--json", action="store_true")
 
     p_tgws = sub.add_parser("tgws", help="TgWsProxy")
     tgws_sub = p_tgws.add_subparsers(dest="tgws_command", required=True)
@@ -1621,6 +1688,8 @@ def main(argv: list[str] | None = None) -> int:
                 return cmd_domains_decode(values=args.values, as_json=args.json)
             if args.domains_command == "profile":
                 return cmd_cf_profile(cfg, as_json=args.json, timeout=args.timeout)
+            if args.domains_command == "memory":
+                return cmd_cf_memory(cfg, args)
             return _not_implemented("linfix domains update", "M1")
         if args.command == "tgws":
             if args.tgws_command == "status":

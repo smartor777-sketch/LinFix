@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from . import (
     blockcheck,
     cfdomains,
+    cfmemory,
     doctor,
     guard,
     helper,
@@ -1165,6 +1166,60 @@ def check_cf_path(limit: int = 3, timeout: float = 5.0) -> dict[str, object]:
     return {"ok": ok, "total": len(results), "results": results}
 
 
+def cfmemory_status() -> tuple[int, dict[str, object]]:
+    """P5: current network + remembered CF domain (privacy-safe IDs only)."""
+
+    try:
+        return EXIT_OK, {"ok": True, **cfmemory.status()}
+    except (OSError, ValueError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+
+
+def cfmemory_remember(
+    domain: str,
+    *,
+    name: str | None = None,
+    ttl_seconds: int = cfmemory.DEFAULT_TTL_SECONDS,
+) -> tuple[int, dict[str, object]]:
+    """Manually remember an already checked CF domain for current network."""
+
+    try:
+        entry = cfmemory.remember(domain, name=name, ttl_seconds=ttl_seconds, source="manual")
+    except (OSError, ValueError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, "entry": entry.to_dict(), **cfmemory.status()}
+
+
+def cfmemory_rename(name: str) -> tuple[int, dict[str, object]]:
+    """Rename current network, preserving entries across DNS variants."""
+
+    try:
+        touched = cfmemory.rename_network(name)
+    except (OSError, ValueError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, "touched": touched, **cfmemory.status()}
+
+
+def cfmemory_reset(*, all_networks: bool = True) -> tuple[int, dict[str, object]]:
+    """Reset CF-domain memory; writes backup first."""
+
+    try:
+        result = cfmemory.reset_memory(all_networks=all_networks)
+    except (OSError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, **result}
+
+
+def cfmemory_forget() -> tuple[int, dict[str, object]]:
+    """Forget current network (all its DNS variants)."""
+
+    try:
+        forgotten = cfmemory.forget()
+    except (OSError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, "forgotten": forgotten, **cfmemory.status()}
+
+
 def neutralize_zapret_hostlist_args(cfg: Config) -> tuple[int, dict[str, object]]:
     """Безопасно обезвредить профили zapret без ``--hostlist=``.
 
@@ -1801,6 +1856,60 @@ def check_cf_path(limit: int = 3, timeout: float = 5.0) -> dict[str, object]:
         return {"ok": 0, "total": 0, "error": str(exc)}
     ok = sum(1 for _host, alive, _detail in results if alive)
     return {"ok": ok, "total": len(results), "results": results}
+
+
+def cfmemory_status() -> tuple[int, dict[str, object]]:
+    """P5: current network + remembered CF domain (privacy-safe IDs only)."""
+
+    try:
+        return EXIT_OK, {"ok": True, **cfmemory.status()}
+    except (OSError, ValueError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+
+
+def cfmemory_remember(
+    domain: str,
+    *,
+    name: str | None = None,
+    ttl_seconds: int = cfmemory.DEFAULT_TTL_SECONDS,
+) -> tuple[int, dict[str, object]]:
+    """Manually remember an already checked CF domain for current network."""
+
+    try:
+        entry = cfmemory.remember(domain, name=name, ttl_seconds=ttl_seconds, source="manual")
+    except (OSError, ValueError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, "entry": entry.to_dict(), **cfmemory.status()}
+
+
+def cfmemory_rename(name: str) -> tuple[int, dict[str, object]]:
+    """Rename current network, preserving entries across DNS variants."""
+
+    try:
+        touched = cfmemory.rename_network(name)
+    except (OSError, ValueError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, "touched": touched, **cfmemory.status()}
+
+
+def cfmemory_reset(*, all_networks: bool = True) -> tuple[int, dict[str, object]]:
+    """Reset CF-domain memory; writes backup first."""
+
+    try:
+        result = cfmemory.reset_memory(all_networks=all_networks)
+    except (OSError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, **result}
+
+
+def cfmemory_forget() -> tuple[int, dict[str, object]]:
+    """Forget current network (all its DNS variants)."""
+
+    try:
+        forgotten = cfmemory.forget()
+    except (OSError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, "forgotten": forgotten, **cfmemory.status()}
 
 
 def neutralize_zapret_hostlist_args(cfg: Config) -> tuple[int, dict[str, object]]:

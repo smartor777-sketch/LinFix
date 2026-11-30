@@ -1,7 +1,7 @@
 # P5: память рабочего CF-домена по сетям — план
 
 Дата: 2026-11-29  
-Статус: план/обсуждение (private doc)
+Статус: **реализовано в 0.6.48** (private doc)
 
 ## Контекст
 
@@ -64,3 +64,20 @@
 - При смене DNS старый кэш не вызывает ложный выбор без перепроверки.
 - При неудаче запомненного домена выполняется обычный fallback-подбор.
 - Есть TTL, ручной сброс и тесты на инвалидацию/приватность хранения.
+
+## Реализация 0.6.48
+
+- Модуль `src/linfix/cfmemory.py`.
+- Versioned JSON schema `linfix.cf-domain-memory` v1.
+- Ключ: `network_key + dns_fingerprint`; `network_key` уже является комбинированным SHA-256 хэшем сетевого ID и DNS-контекста.
+- Сетевой ID: NetworkManager UUID + type, если доступен; иначе hash default-route; безопасный `LINFIX_NETWORK_ID` override. Raw SSID/MAC/IP/UUID не сохраняются и не выводятся.
+- DNS fingerprint: SHA-256 активных resolver/search/NM/systemd-resolved данных. `LINFIX_DNS_FINGERPRINT_OVERRIDE` доступен для тестов. Смена DNS меняет ключ.
+- Запись: `network_key`, `network_id`, `dns_fingerprint`, `cf_domain`, `name`, `checked_at`, `ok`, `ttl_seconds`, `source`, `reason`.
+- TTL по умолчанию 86400 секунд. `ok=false`, просроченная запись или name-only запись не используется без перепроверки.
+- P5 в `guard.h2_works_now`: сначала live TLS + H2 POST 256 КБ к запомненному домену; при ошибке `ok=false`, затем проверка обычного пула; успешный fallback обновляет кэш. Ошибки сохранения кэша не ломают проверку сети.
+- Основной файл `/var/lib/linfix/cf-domain-cache.json`, mode 0600. Если он недоступен обычному пользователю, используется `$XDG_STATE_HOME/linfix/cf-domain-cache.json` или `~/.local/state/linfix/cf-domain-cache.json`. Для тестов/явного пути — `LINFIX_CF_MEMORY` (или `LINFIX_CF_CACHE`).
+- Ручной сброс только текущей сети или всей памяти; перед reset/forget создаётся бэкап, если backup нельзя создать, destructive operation не выполняется.
+- CLI: `linfix domains memory list [--json]`, `linfix domains memory name ...`, `linfix domains memory remember --domain ...`, `linfix domains memory reset [--current]`, `linfix domains memory forget`.
+- GUI в «Домены»: название сети, подсказки `Домашний`, `Мобильный`, `Кафе`, свои названия, запомненный домен, забыть текущую сеть, сброс с подтверждением и бэкапом.
+- Общий API: `cfmemory_status`, `cfmemory_remember`, `cfmemory_rename`, `cfmemory_reset`, `cfmemory_forget`.
+- Разные сети провайдеров можно сохранять под разными названиями (`Домашний`, `Мобильный`, `Кафе`, `офис`, `хотспот`, любое имя); название не влияет на ключ и не даёт доверять домену без live recheck.
