@@ -393,6 +393,29 @@ def list_entries() -> list[CfMemoryEntry]:
     ]
 
 
+def saved_networks(ctx: NetworkContext | None = None) -> list[dict[str, object]]:
+    """List safe saved network/cache entries for selection in CLI/GUI."""
+
+    ctx = ctx or current_context()
+    result: list[dict[str, object]] = []
+    for entry in list_entries():
+        result.append(
+            {
+                "network_key": entry.network_key,
+                "network_id": entry.network_id,
+                "dns_fingerprint": entry.dns_fingerprint,
+                "name": entry.name,
+                "cf_domain": entry.cf_domain,
+                "checked_at": entry.checked_at,
+                "ok": entry.ok,
+                "ttl_seconds": entry.ttl_seconds,
+                "is_current": entry.network_key == ctx.network_key,
+            }
+        )
+    result.sort(key=lambda item: (not bool(item["is_current"]), str(item["name"]).lower(), str(item["network_key"])))
+    return result
+
+
 def recall(ctx: NetworkContext, *, now: datetime | None = None) -> CfMemoryEntry | None:
     raw = _entries(load_store()).get(ctx.network_key)
     entry = _entry_from_dict(raw)
@@ -519,14 +542,21 @@ def rename_network(
         raise CfMemoryError("название сети слишком длинное")
     ctx = ctx or current_context()
     match_key = network_key or ctx.network_key
-    match_network_id = network_id or ctx.network_id
 
     store = load_store()
     entries = _entries(store)
+    if network_id:
+        match_network_id = network_id
+    elif network_key:
+        selected = entries.get(network_key)
+        match_network_id = str(selected.get("network_id")) if selected else ""
+    else:
+        match_network_id = ctx.network_id
+
     touched = 0
     found = False
     for key, raw in list(entries.items()):
-        if key == match_key or raw.get("network_id") == match_network_id:
+        if key == match_key or (match_network_id and raw.get("network_id") == match_network_id):
             raw["name"] = name
             touched += 1
             found = True
@@ -547,14 +577,22 @@ def rename_network(
 
 
 def forget(ctx: NetworkContext | None = None, *, network_key: str | None = None) -> bool:
-    """Remove current network's records (all DNS variants), return whether found."""
+    """Remove current or selected network's records (all DNS variants)."""
 
     ctx = ctx or current_context()
     match_key = network_key or ctx.network_key
-    match_network_id = ctx.network_id
     store = load_store()
     entries = _entries(store)
-    keys = [key for key, raw in entries.items() if key == match_key or raw.get("network_id") == match_network_id]
+    if network_key:
+        selected = entries.get(network_key)
+        match_network_id = str(selected.get("network_id")) if selected else ""
+    else:
+        match_network_id = ctx.network_id
+    keys = [
+        key
+        for key, raw in entries.items()
+        if key == match_key or (match_network_id and raw.get("network_id") == match_network_id)
+    ]
     if not keys:
         return False
     source = active_cache_path()
@@ -616,6 +654,7 @@ def status(ctx: NetworkContext | None = None) -> dict[str, object]:
         "suggested_names": name_suggestions(ctx),
         "remembered": current.to_dict() if current else None,
         "entries": len(entries),
+        "saved_networks": saved_networks(ctx),
         "cache_path": str(active_cache_path()),
         "write_path": str(cache_path()),
         "fallback_path": str(fallback_cache_path()),

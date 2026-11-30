@@ -73,11 +73,29 @@ class DomainsScreen:
         self.memory_suggestions = common.label(
             _("Разные сети можно называть по-разному: Домашний, Мобильный, Кафе или любое своё имя."), wrap=True
         )
-        memory_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        common.pack(memory_row, self.memory_name_entry)
-        common.pack(memory_row, self.memory_rename_button)
-        common.pack(memory_row, self.memory_forget_button)
-        common.pack(memory_row, self.memory_reset_button)
+        self.memory_combo = Gtk.ComboBoxText()
+        self.memory_combo.set_hexpand(True)
+        self.memory_combo.set_tooltip_text(_("Сохранённые сети; выбор используется для переименования/удаления записи"))
+        self.memory_combo.connect("changed", self._memory_selection_changed)
+        self._memory_entries: list[dict[str, object]] = []
+        self._memory_current_key = ""
+        self._memory_current_name = ""
+        memory_row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        common.pack(memory_row, self.memory_combo)
+        memory_name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.memory_name_entry.set_hexpand(True)
+        common.pack(memory_name_row, self.memory_name_entry)
+        common.pack(memory_name_row, self.memory_rename_button)
+        common.pack(memory_row, memory_name_row)
+        memory_actions = Gtk.FlowBox()
+        memory_actions.set_selection_mode(Gtk.SelectionMode.NONE)
+        memory_actions.set_max_children_per_line(4)
+        memory_actions.set_min_children_per_line(1)
+        memory_actions.set_row_spacing(4)
+        memory_actions.set_column_spacing(6)
+        memory_actions.add(self.memory_forget_button)
+        memory_actions.add(self.memory_reset_button)
+        common.pack(memory_row, memory_actions)
 
         # Кнопки — до списка, как привычнее: действие → результат.
         # Gtk.Box не переносит детей: шесть кнопок в ряд требуют ~985 px и
@@ -137,6 +155,7 @@ class DomainsScreen:
         common.pack(self.box, self.note)
         common.pack(self.box, self.memory_title)
         common.pack(self.box, self.memory_label)
+        common.pack(self.box, common.label(_("Сохранённые сети / DNS-варианты (выбор ниже):")))
         common.pack(self.box, memory_row)
         common.pack(self.box, self.memory_suggestions)
         common.pack(self.box, self.buttons)
@@ -234,7 +253,7 @@ class DomainsScreen:
             domain = remembered.get("cf_domain") or _("нет")
             checked = remembered.get("checked_at") or _("никогда")
             self.memory_label.set_text(
-                _("Сеть: {name}; запомненный CF-домен: {domain}; проверен: {checked}").format(
+                _("Текущая сеть: {name}; запомненный CF-домен: {domain}; проверен: {checked}").format(
                     name=network_name, domain=domain, checked=checked
                 )
             )
@@ -242,15 +261,44 @@ class DomainsScreen:
             self.memory_suggestions.set_text(
                 _("Разные сети можно называть по-разному: Домашний, Мобильный, Кафе… Подсказки: {names}").format(names=suggestions)
             )
-            self.memory_name_entry.set_text(str(payload.get("name") or ""))
+
+            current_key = str(payload.get("network_key") or "")
+            self._memory_current_key = current_key
+            self._memory_current_name = str(payload.get("name") or "")
+            saved = payload.get("saved_networks") or []
+            self._memory_entries = [dict(item) for item in saved if isinstance(item, dict)]
+
+            self.memory_combo.remove_all()
+            self.memory_combo.append("", _("Текущая сеть") + (f" — {network_name}" if network_name else ""))
+            for item in self._memory_entries:
+                key = str(item.get("network_key") or "")
+                name = str(item.get("name") or _("сеть без названия"))
+                cf_domain = str(item.get("cf_domain") or _("нет домена"))
+                checked_at = str(item.get("checked_at") or _("никогда"))
+                suffix = _(" (текущая)") if item.get("is_current") else ""
+                self.memory_combo.append(key, f"{name}{suffix} — {cf_domain}; {checked_at}")
+            self.memory_combo.set_active_id(current_key if any(str(item.get("network_key")) == current_key for item in self._memory_entries) else "")
+            self.memory_name_entry.set_text(self._memory_current_name)
 
         run_in_thread(api.cfmemory_status, on_done=done)
+
+    def _memory_selected_key(self) -> str | None:
+        return self.memory_combo.get_active_id() or None
+
+    def _memory_selection_changed(self, combo=None) -> None:
+        key = (combo.get_active_id() if combo is not None else self.memory_combo.get_active_id()) or ""
+        if key:
+            selected = next((item for item in self._memory_entries if str(item.get("network_key")) == key), None)
+            self.memory_name_entry.set_text(str(selected.get("name") or "") if selected else "")
+        else:
+            self.memory_name_entry.set_text(self._memory_current_name)
 
     def rename_memory(self, _button=None) -> None:
         name = self.memory_name_entry.get_text().strip()
         if not name:
             common.toast(self.app, _("Введите название сети"))
             return
+        network_key = self._memory_selected_key()
 
         def done(result) -> None:
             code, payload = result
@@ -260,9 +308,23 @@ class DomainsScreen:
             else:
                 common.message(self.app, str(payload.get("error") or _("Не удалось сохранить название")))
 
-        run_in_thread(lambda: api.cfmemory_rename(name), on_done=done)
+        run_in_thread(lambda: api.cfmemory_rename(name, network_key=network_key), on_done=done)
 
     def forget_memory(self, _button=None) -> None:
+        network_key = self._memory_selected_key()
+        confirm = Gtk.MessageDialog(
+            transient_for=self.app.window,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.OK_CANCEL,
+            text=_("Забыть выбранную сеть?"),
+        )
+        confirm.format_secondary_text(_("Все записи выбранной сети/её DNS-варианты будут удалены; перед удалением создаётся бэкап."))
+        response = confirm.run()
+        confirm.destroy()
+        if response != Gtk.ResponseType.OK:
+            return
+
         def done(result) -> None:
             code, payload = result
             if code == api.EXIT_OK and payload.get("ok"):
@@ -271,7 +333,7 @@ class DomainsScreen:
             else:
                 common.message(self.app, str(payload.get("error") or _("Не удалось забыть сеть")))
 
-        run_in_thread(api.cfmemory_forget, on_done=done)
+        run_in_thread(lambda: api.cfmemory_forget(network_key=network_key), on_done=done)
 
     def reset_memory(self, _button=None) -> None:
         confirm = Gtk.MessageDialog(

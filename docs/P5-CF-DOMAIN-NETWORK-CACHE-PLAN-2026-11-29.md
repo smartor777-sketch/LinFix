@@ -1,7 +1,7 @@
 # P5: память рабочего CF-домена по сетям — план
 
 Дата: 2026-11-29  
-Статус: **реализовано в 0.6.48** (private doc)
+Статус: **реализовано в 0.6.49** (private doc)
 
 ## Контекст
 
@@ -65,7 +65,7 @@
 - При неудаче запомненного домена выполняется обычный fallback-подбор.
 - Есть TTL, ручной сброс и тесты на инвалидацию/приватность хранения.
 
-## Реализация 0.6.48
+## Реализация 0.6.48/0.6.49
 
 - Модуль `src/linfix/cfmemory.py`.
 - Versioned JSON schema `linfix.cf-domain-memory` v1.
@@ -77,7 +77,7 @@
 - P5 в `guard.h2_works_now`: сначала live TLS + H2 POST 256 КБ к запомненному домену; при ошибке `ok=false`, затем проверка обычного пула; успешный fallback обновляет кэш. Ошибки сохранения кэша не ломают проверку сети.
 - Основной файл `/var/lib/linfix/cf-domain-cache.json`, mode 0600. Если он недоступен обычному пользователю, используется `$XDG_STATE_HOME/linfix/cf-domain-cache.json` или `~/.local/state/linfix/cf-domain-cache.json`. Для тестов/явного пути — `LINFIX_CF_MEMORY` (или `LINFIX_CF_CACHE`).
 - Ручной сброс только текущей сети или всей памяти; перед reset/forget создаётся бэкап, если backup нельзя создать, destructive operation не выполняется.
-- CLI: `linfix domains memory list [--json]`, `linfix domains memory name ...`, `linfix domains memory remember --domain ...`, `linfix domains memory reset [--current]`, `linfix domains memory forget`.
-- GUI в «Домены»: название сети, подсказки `Домашний`, `Мобильный`, `Кафе`, свои названия, запомненный домен, забыть текущую сеть, сброс с подтверждением и бэкапом.
+- CLI: `linfix domains memory list [--json]`, `linfix domains memory name ... [--network-key ...]`, `linfix domains memory remember --domain ...`, `linfix domains memory reset [--current]`, `linfix domains memory forget [--network-key ...]`.
+- GUI в «Домены»: явный список сохранённых сетей/DNS-вариантов с выбором для переименования/удаления; название сети, подсказки `Домашний`, `Мобильный`, `Кафе`, свои названия, запомненный домен, забыть текущую сеть, сброс с подтверждением и бэкапом.
 - Общий API: `cfmemory_status`, `cfmemory_remember`, `cfmemory_rename`, `cfmemory_reset`, `cfmemory_forget`.
 - Разные сети провайдеров можно сохранять под разными названиями (`Домашний`, `Мобильный`, `Кафе`, `офис`, `хотспот`, любое имя); название не влияет на ключ и не даёт доверять домену без live recheck.

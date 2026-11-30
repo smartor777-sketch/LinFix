@@ -1406,7 +1406,7 @@ def cmd_cf_memory(cfg: Config, args: argparse.Namespace) -> int:
     if command == "list":
         code, payload = api.cfmemory_status()
     elif command == "name":
-        code, payload = api.cfmemory_rename(args.name)
+        code, payload = api.cfmemory_rename(args.name, network_key=getattr(args, "network_key", None))
     elif command == "remember":
         code, payload = api.cfmemory_remember(
             args.domain, name=getattr(args, "name", None), ttl_seconds=args.ttl
@@ -1414,7 +1414,7 @@ def cmd_cf_memory(cfg: Config, args: argparse.Namespace) -> int:
     elif command == "reset":
         code, payload = api.cfmemory_reset(all_networks=not args.current)
     elif command == "forget":
-        code, payload = api.cfmemory_forget()
+        code, payload = api.cfmemory_forget(network_key=getattr(args, "network_key", None))
     else:
         return _not_implemented(f"linfix domains memory {command}", "P5")
 
@@ -1434,6 +1434,11 @@ def cmd_cf_memory(cfg: Config, args: argparse.Namespace) -> int:
         print(f"Записей в кэше: {payload.get('entries', 0)}; TTL: {payload.get('ttl_seconds', 0)} с")
         print(f"Можно назвать: {', '.join(payload.get('suggested_names') or [])}")
         print(f"Файл: {payload.get('cache_path')}")
+        saved = payload.get("saved_networks") or []
+        if saved:
+            print("Сохранённые сети:")
+            for item in saved:
+                print(f"  - {item.get('name')}; CF={item.get('cf_domain') or '—'}; key={item.get('network_key')}")
     elif command == "name":
         print(f"Сеть сохранена как «{payload.get('name')}»; записей: {payload.get('touched', 0)}")
     elif command == "remember":
@@ -1505,6 +1510,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_memory_list.add_argument("--json", action="store_true")
     p_memory_name = memory_sub.add_parser("name", help="назвать текущую сеть: Домашний, Мобильный, Кафе…")
     p_memory_name.add_argument("name")
+    p_memory_name.add_argument("--network-key")
     p_memory_name.add_argument("--json", action="store_true")
     p_memory_remember = memory_sub.add_parser("remember", help="advanced: сохранить домен; он будет перепроверен")
     p_memory_remember.add_argument("--domain", required=True)
@@ -1514,7 +1520,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_memory_reset = memory_sub.add_parser("reset", help="сбросить память с бэкапом")
     p_memory_reset.add_argument("--current", action="store_true", help="только текущую сеть, а не всю память")
     p_memory_reset.add_argument("--json", action="store_true")
-    p_memory_forget = memory_sub.add_parser("forget", help="забыть только текущую сеть")
+    p_memory_forget = memory_sub.add_parser("forget", help="забыть текущую или выбранную сеть")
+    p_memory_forget.add_argument("--network-key")
     p_memory_forget.add_argument("--json", action="store_true")
 
     p_tgws = sub.add_parser("tgws", help="TgWsProxy")

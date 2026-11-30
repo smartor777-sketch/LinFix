@@ -122,6 +122,26 @@ class CfMemoryTests(unittest.TestCase):
         for name in ("Домашний", "Мобильный", "Кафе"):
             self.assertIn(name, suggestions)
 
+    def test_selected_network_rename_does_not_rename_current(self) -> None:
+        other = cfmemory.make_context("completely-other-network", "other-dns", name_hint="Кафе")
+        cfmemory.remember("pclead.co.uk", self.ctx, name="Домашний")
+        cfmemory.remember("offshor.co.uk", other, name="Кафе")
+        cfmemory.rename_network("Мобильный", ctx=self.ctx, network_key=other.network_key)
+        by_key = {entry.network_key: entry.name for entry in cfmemory.list_entries()}
+        self.assertEqual(by_key[self.ctx.network_key], "Домашний")
+        self.assertEqual(by_key[other.network_key], "Мобильный")
+        saved = cfmemory.saved_networks(self.ctx)
+        self.assertEqual(len(saved), 2)
+        self.assertTrue(any(item["is_current"] for item in saved))
+
+    def test_selected_network_forget_does_not_forget_current(self) -> None:
+        other = cfmemory.make_context("completely-other-network", "other-dns")
+        cfmemory.remember("pclead.co.uk", self.ctx, name="Домашний")
+        cfmemory.remember("offshor.co.uk", other, name="Кафе")
+        self.assertTrue(cfmemory.forget(self.ctx, network_key=other.network_key))
+        self.assertIsNotNone(cfmemory.recall(self.ctx))
+        self.assertIsNone(cfmemory.recall(other))
+
     def test_name_only_record_cannot_authorize_domain(self) -> None:
         cfmemory.rename_network("Кафе", ctx=self.ctx)
         self.assertIsNone(cfmemory.recall(self.ctx))
