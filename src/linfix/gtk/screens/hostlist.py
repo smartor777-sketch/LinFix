@@ -27,7 +27,7 @@ SOURCE_LABELS = {
 class HostlistScreen:
     def __init__(self, app) -> None:
         self.app = app
-        self.box = common.screen_box(_("Списки"))
+        self.box = common.screen_box(_("Списки"), spacing=6)
 
         self.info = common.label(_("—"), wrap=True)
 
@@ -90,7 +90,11 @@ class HostlistScreen:
         self.sources_combo = Gtk.ComboBoxText()
         self.sources_combo.set_hexpand(False)
         self.sources_combo.set_halign(Gtk.Align.START)
-        self.sources_combo.set_size_request(360, -1)
+        self.sources_combo.set_size_request(420, -1)
+        try:
+            self.sources_combo.set_popup_fixed_width(True)
+        except (AttributeError, TypeError):
+            pass
         self.load_button = common.button(_("Загрузить список"), lambda _: self.load_source())
         common.pack(self.sources_box, self.sources_combo)
         common.pack(self.sources_box, self.load_button)
@@ -100,11 +104,11 @@ class HostlistScreen:
         self.hostlist_scrolled.set_shadow_type(Gtk.ShadowType.IN)
         self.hostlist_scrolled.set_overlay_scrolling(False)
         self.hostlist_scrolled.set_name("hostlist-scroll")
-        self.hostlist_scrolled.set_min_content_height(180)
-        self.hostlist_scrolled.set_max_content_height(180)
-        self.hostlist_scrolled.set_min_content_width(320)
-        self.hostlist_scrolled.set_max_content_width(520)
-        self.hostlist_scrolled.set_size_request(360, 180)
+        self.hostlist_scrolled.set_min_content_height(196)
+        self.hostlist_scrolled.set_max_content_height(196)
+        self.hostlist_scrolled.set_min_content_width(640)
+        self.hostlist_scrolled.set_max_content_width(1040)
+        self.hostlist_scrolled.set_size_request(720, 196)
         self.hostlist_scrolled.set_hexpand(False)
         self.hostlist_scrolled.set_vexpand(False)
         self.hostlist_scrolled.set_halign(Gtk.Align.START)
@@ -139,10 +143,15 @@ class HostlistScreen:
             sources = []
         for script, description in sources:
             self.sources_combo.append(script, f"{description} ({script})")
-        if sources:
+        # Файл пользовательского hostlist zapret — явный 5-й вариант.
+        user_file = api.zapret_hosts_user_file(self.app.cfg)
+        if user_file and user_file.is_file():
+            self.sources_combo.append(f"file:{user_file}", _("Пользовательский файл zapret (zapret-hosts-user.txt)"))
+        if self.sources_combo.get_model() and len(self.sources_combo.get_model()) > 0:
             self.sources_combo.set_active(0)
-        self.sources_combo.set_sensitive(bool(sources))
-        self.load_button.set_sensitive(bool(sources))
+        has = bool(self.sources_combo.get_model()) and len(self.sources_combo.get_model()) > 0
+        self.sources_combo.set_sensitive(has)
+        self.load_button.set_sensitive(has)
 
     def refresh(self) -> None:
         def job():
@@ -392,6 +401,8 @@ class HostlistScreen:
         self.load_button.set_sensitive(False)
 
         def job():
+            if script.startswith("file:"):
+                return api.import_hostlist(self.app.cfg, list_file=script[5:])
             return api.load_hostlist_source(self.app.cfg, script)
 
         def done(result) -> None:
@@ -400,7 +411,8 @@ class HostlistScreen:
             if code != api.EXIT_OK or payload.get("ok") is False:
                 common.message(self.app, str(payload.get("error") or _("Ошибка загрузки")))
                 return
-            common.toast(self.app, _("Список загружен: {script}").format(script=script))
+            label = script[5:] if script.startswith("file:") else script
+            common.toast(self.app, _("Список загружен: {script}").format(script=Path(label).name))
             self.refresh()
 
         def failed(exc: Exception) -> None:

@@ -1117,6 +1117,16 @@ def remove_from_hostlist(
         return EXIT_ERROR, {"ok": False, "error": f"hostlist.remove: {exc}"}
 
 
+def zapret_hosts_user_file(cfg: Config) -> Path | None:
+    """Путь к zapret-hosts-user.txt в установленном zapret."""
+
+    info = zapret.detect_zapret(cfg.zapret.service)
+    if not info.install_dir:
+        return None
+    path = Path(info.install_dir) / "ipset" / "zapret-hosts-user.txt"
+    return path if path.is_file() else None
+
+
 def hostlist_sources(cfg: Config) -> list[tuple[str, str]]:
     """Скрипты-источники списков, доступные в установленном zapret."""
 
@@ -1840,21 +1850,6 @@ def hostlist_sources(cfg: Config) -> list[tuple[str, str]]:
     return hostlist_mod.list_sources(Path(info.install_dir) / "ipset")
 
 
-def load_hostlist_source(cfg: Config, script: str) -> tuple[int, dict[str, object]]:
-    """Загрузить готовый список через штатный скрипт zapret (root)."""
-
-    info = zapret.detect_zapret(cfg.zapret.service)
-    directory = Path(info.install_dir) / "ipset" if info.install_dir else Path("/opt/zapret2/ipset")
-    try:
-        return util.run_helper(
-            "hostlist.load_source",
-            ["--script", script, "--ipset-dir", str(directory)],
-            timeout=900,
-        )
-    except util.NetfixError as exc:
-        return EXIT_NO_RIGHTS, {"ok": False, "error": str(exc)}
-    except util.CommandError as exc:
-        return EXIT_ERROR, {"ok": False, "error": f"hostlist.load_source: {exc}"}
 
 
 def zapret_hostlist_arg_problems(cfg: Config) -> list[str]:

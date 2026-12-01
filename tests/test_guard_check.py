@@ -56,6 +56,13 @@ class CheckGuardTests(unittest.TestCase):
         self.log = self.home / ".config" / "TgWsProxy" / "proxy.log"
         self.log.parent.mkdir(parents=True)
         self.stopped: list[bool] = []
+        # Guard-check tests must be deterministic regardless of host IPv6 routes.
+        self._blackhole_patch = mock.patch("linfix.guard._ipv6_blackhole_count", return_value=0)
+        self._vpn_patch = mock.patch("linfix.netstate.vpn_interfaces", return_value=[])
+        self._blackhole_patch.start()
+        self._vpn_patch.start()
+        self.addCleanup(self._blackhole_patch.stop)
+        self.addCleanup(self._vpn_patch.stop)
 
     def stop(self):
         self.stopped.append(True)
