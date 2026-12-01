@@ -21,10 +21,10 @@ from .screens import (
 PAGES: list[tuple[str, str]] = [
     ("status", _("Статус")),
     ("setup", _("Мастер настройки")),
+    ("doctor", _("Диагностика")),
     ("domains", _("TgWsProxy")),
     ("hostlist", _("Zapret")),
     ("sitecheck", _("Сайты")),
-    ("doctor", _("Диагностика")),
     ("settings", _("Настройки")),
     ("logs", _("Логи")),
     ("help", _("Справка")),
@@ -389,10 +389,10 @@ class NetFixWindow(Gtk.ApplicationWindow):
         screen_classes = [
             StatusScreen,
             SetupScreen,
+            DoctorScreen,
             DomainsScreen,
             HostlistScreen,
             SiteCheckScreen,
-            DoctorScreen,
             SettingsScreen,
             LogsScreen,
             HelpScreen,
