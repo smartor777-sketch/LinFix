@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import cfdomains, cfprofile, netstate, proxyprobe, state, tgws, util
+from . import cfdomains, cfmemory, cfprofile, netstate, proxyprobe, state, tgws, util
 from .config import Config
 
 CF_FAILURE_RE = re.compile(r"CF proxy failed", re.IGNORECASE)
@@ -415,7 +415,13 @@ def _h2_enabled(home: str | Path | None) -> bool:
 
 
 def h2_works_now(home: str | Path | None = None, *, timeout: float = 6.0) -> bool:
-    """Проверить H2 живым запросом: TLS + POST 256 КБ к CF-домену."""
+    """Проверить H2 живым запросом: TLS + POST 256 КБ к CF-домену.
+
+    P5: first retry the domain remembered for this network + DNS context.  A
+    failed cached probe is not a verdict; the normal pool is checked as a
+    fallback.  A successful domain is recorded again, while a failed cached
+    domain is marked untrusted.  Memory persistence is always best-effort.
+    """
 
     path = tgws.find_config_path(home)
     domains: list[str] = []
@@ -431,10 +437,54 @@ def h2_works_now(home: str | Path | None = None, *, timeout: float = 6.0) -> boo
         domains = list(cfprofile_fallback_domains())
 
     try:
-        report = cfprofile.check_profile(domains, limit=1, timeout=timeout)
-    except Exception:
+        ctx = cfmemory.current_context()
+    except Exception:  # noqa: BLE001 — cache must never break CF checking
+        ctx = None
+
+    def working_probe(selected: list[str], *, limit: int):
+        try:
+            report = cfprofile.check_profile(selected, limit=limit, timeout=timeout)
+        except Exception:  # noqa: BLE001 — network probe errors mean fallback
+            return None
+        for probe in report.probes:
+            if probe.tls_ok and probe.body_ok:
+                return probe
+        return None
+
+    def remember(domain: str, *, source: str, reason: str) -> None:
+        if ctx is None:
+            return
+        try:
+            cfmemory.remember(domain, ctx, source=source, reason=reason)
+        except (cfmemory.CfMemoryError, OSError, ValueError):
+            pass
+
+    remembered = cfmemory.recall(ctx) if ctx is not None else None
+    remembered_domain = remembered.cf_domain if remembered is not None else None
+    if remembered_domain:
+        probe = working_probe([remembered_domain], limit=1)
+        if probe is not None:
+            remember(probe.domain, source="h2-check", reason="cached domain rechecked")
+            return True
+        if ctx is not None:
+            cfmemory.record_failure(remembered_domain, ctx, reason="cached H2 probe failed")
+
+    if ctx is not None:
+        ordered = cfmemory.order_domains(domains, ctx)
+    else:
+        ordered = list(dict.fromkeys(domains))
+    if remembered_domain:
+        ordered = [domain for domain in ordered if domain != remembered_domain]
+    if not ordered:
         return False
-    return bool(report.body_ok)
+
+    # Unlike the old limit=1 check, inspect the whole pool and accept one
+    # working domain; P5 requires fallback when a remembered domain fails.
+    probe = working_probe(ordered, limit=len(ordered))
+    if probe is None:
+        return False
+    remember(probe.domain, source="h2-check", reason="ordinary pool fallback")
+    return True
 
 
 def cfprofile_fallback_domains() -> tuple[str, ...]:

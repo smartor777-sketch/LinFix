@@ -27,13 +27,64 @@ SOURCE_LABELS = {
 class HostlistScreen:
     def __init__(self, app) -> None:
         self.app = app
-        self.box = common.screen_box(_("Списки"))
+        self.box = common.screen_box(_("Списки доменов для «Zapret»"), spacing=6)
 
         self.info = common.label(_("—"), wrap=True)
+        # Пояснение к hostlist: это не отдельный список, а общий файл,
+        # который собирается из остальных списков (Antizapret и т.п.).
+        self.hostlist_hint = common.label(
+            _(
+                "Hostlist — это общий список, составленный из остальных списков "
+                "(Antizapret, Refilter, Реестр, пользовательский)."
+            ),
+            wrap=True,
+            css_class="hint-italic",
+        )
+        # Информационная надпись о последней загрузке источника (Antizapret
+        # и прочие) — показывается прямо перед списком доменов.
+        self.source_note = common.label("", wrap=True, css_class="source-note")
 
-        # ввод доменов списком
-        self.entry = common.entry()
-        self.entry.set_placeholder_text(_("домены через пробел, запятую или с новой строки"))
+        # Ввод доменов для кнопки «Добавить». TextView, чтобы можно было
+        # вставлять несколько доменов и переносить строки Enter'ом.
+        self.entry_label = common.label(
+            _("Домены для добавления (через пробел, запятую или с новой строки):"),
+            wrap=True,
+            css_class="add-domains-label",
+        )
+        self.entry_label.set_margin_top(8)
+        self.entry_label.set_margin_bottom(2)
+        self.entry = Gtk.TextView()
+        self.entry.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.entry.set_hexpand(False)
+        self.entry.set_vexpand(False)
+        self.entry.set_size_request(720, 72)
+        self.entry.set_editable(True)
+        self.entry.set_cursor_visible(True)
+        self.entry.set_accepts_tab(True)
+        self.entry.set_left_margin(6)
+        self.entry.set_right_margin(6)
+        self.entry.set_top_margin(4)
+        self.entry.set_bottom_margin(4)
+        entry_scrolled = Gtk.ScrolledWindow()
+        entry_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        entry_scrolled.set_shadow_type(Gtk.ShadowType.IN)
+        entry_scrolled.set_name("domain-input-scroll")
+        entry_scrolled.get_style_context().add_class("domain-input-scroll")
+        entry_scrolled.set_min_content_height(72)
+        entry_scrolled.set_max_content_height(140)
+        entry_scrolled.set_min_content_width(640)
+        entry_scrolled.set_max_content_width(1040)
+        entry_scrolled.set_size_request(720, 72)
+        entry_scrolled.set_hexpand(False)
+        entry_scrolled.set_vexpand(False)
+        entry_scrolled.set_halign(Gtk.Align.START)
+        entry_scrolled.set_valign(Gtk.Align.START)
+        entry_scrolled.set_overlay_scrolling(False)
+        try:
+            entry_scrolled.set_propagate_natural_height(False)
+        except (AttributeError, TypeError):
+            pass
+        entry_scrolled.add(self.entry)
 
         self.store = Gtk.ListStore(str, str)
         self.store.set_sort_column_id(0, Gtk.SortType.ASCENDING)
@@ -45,10 +96,24 @@ class HostlistScreen:
             )
         self.tree.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
         self.filter_entry = common.entry()
-        self.filter_entry.set_placeholder_text(_("Фильтр по подстроке"))
+        self.filter_entry.set_placeholder_text(_("Фильтр по подстроке…"))
+        self.filter_entry.set_tooltip_text(
+            _("Подстрока — любая часть домена. Например, «google» найдёт google.com и www.google.co.uk. Регистр не важен; регулярные выражения не используются.")
+        )
+        self.filter_entry.set_hexpand(False)
+        self.filter_entry.set_halign(Gtk.Align.START)
+        self.filter_entry.set_size_request(720, -1)
         self.filter_entry.connect("changed", lambda *_: self.refresh())
+        self.filter_hint = common.label(
+            _("Подстрока — любая часть домена, например «google». Регистр не важен."),
+            wrap=True,
+            css_class="hint-italic",
+        )
+        self.filter_hint.set_hexpand(False)
+        self.filter_hint.set_halign(Gtk.Align.START)
+        self.filter_hint.set_max_width_chars(80)
 
-        self.buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=8)
+        self.buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=0)
         self.add_button = common.button(_("Добавить"), lambda _: self.add_selected())
         self.remove_button = common.button(_("Удалить выбранное"), lambda _: self.remove_selected())
         self.import_button = common.button(_("Импорт URL / файла"), lambda _: self.import_dialog())
@@ -58,20 +123,57 @@ class HostlistScreen:
 
         self.sources_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=8)
         self.sources_combo = Gtk.ComboBoxText()
-        self.sources_combo.set_hexpand(True)
+        self.sources_combo.set_hexpand(False)
+        self.sources_combo.set_halign(Gtk.Align.START)
+        self.sources_combo.set_size_request(420, -1)
+        try:
+            self.sources_combo.set_popup_fixed_width(True)
+        except (AttributeError, TypeError):
+            pass
         self.load_button = common.button(_("Загрузить список"), lambda _: self.load_source())
-        common.pack_expand(self.sources_box, self.sources_combo)
+        common.pack(self.sources_box, self.sources_combo)
         common.pack(self.sources_box, self.load_button)
 
-        common.pack(self.box, self.info)
-        common.pack(self.box, self.entry)
-        common.pack(self.box, self.filter_entry)
-        common.pack_expand(self.box, common.scrolled(self.tree))
+        self.hostlist_scrolled = Gtk.ScrolledWindow()
+        self.hostlist_scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.ALWAYS)
+        self.hostlist_scrolled.set_shadow_type(Gtk.ShadowType.IN)
+        self.hostlist_scrolled.set_overlay_scrolling(False)
+        self.hostlist_scrolled.set_name("hostlist-scroll")
+        self.hostlist_scrolled.set_min_content_height(196)
+        self.hostlist_scrolled.set_max_content_height(196)
+        self.hostlist_scrolled.set_min_content_width(640)
+        self.hostlist_scrolled.set_max_content_width(1040)
+        self.hostlist_scrolled.set_size_request(720, 196)
+        self.hostlist_scrolled.set_hexpand(False)
+        self.hostlist_scrolled.set_vexpand(False)
+        self.hostlist_scrolled.set_halign(Gtk.Align.START)
+        self.hostlist_scrolled.add(self.tree)
+        self.tree.set_hexpand(False)
+        self.tree.set_vexpand(False)
+        self.tree.set_halign(Gtk.Align.START)
+
+        top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        common.pack(top, self.info)
+        common.pack(top, self.hostlist_hint)
+        common.pack(top, self.filter_entry)
+        common.pack(top, self.filter_hint)
+        common.pack(self.box, top)
+        common.pack(self.box, self.source_note)
+        common.pack(self.box, self.hostlist_scrolled)
+
+        add_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        common.pack(add_box, self.entry_label)
+        common.pack(add_box, entry_scrolled)
+        common.pack(self.box, add_box)
         common.pack(self.box, self.buttons)
         common.pack(self.box, self.sources_box)
 
         self._entries: list[hostlist.HostlistEntry] = []
         self._base_info = ""
+        self._source_labels: dict[str, str] = {}
+        # Имя источника, который только что загрузили: после refresh()
+        # показываем «Загружен список …, всего доменов …».
+        self._pending_source_note: str | None = None
         self._load_sources_combo()
         self.refresh()
 
@@ -82,16 +184,26 @@ class HostlistScreen:
 
     def _load_sources_combo(self) -> None:
         self.sources_combo.remove_all()
+        self._source_labels = {}
         try:
             sources = api.hostlist_sources(self.app.cfg)
         except Exception:  # noqa: BLE001 — zapret может быть не установлен
             sources = []
         for script, description in sources:
             self.sources_combo.append(script, f"{description} ({script})")
-        if sources:
+            self._source_labels[script] = description
+        # Файл пользовательского hostlist zapret — явный 5-й вариант.
+        user_file = api.zapret_hosts_user_file(self.app.cfg)
+        if user_file and user_file.is_file():
+            key = f"file:{user_file}"
+            label = _("Пользовательский файл zapret (zapret-hosts-user.txt)")
+            self.sources_combo.append(key, label)
+            self._source_labels[key] = label
+        if self.sources_combo.get_model() and len(self.sources_combo.get_model()) > 0:
             self.sources_combo.set_active(0)
-        self.sources_combo.set_sensitive(bool(sources))
-        self.load_button.set_sensitive(bool(sources))
+        has = bool(self.sources_combo.get_model()) and len(self.sources_combo.get_model()) > 0
+        self.sources_combo.set_sensitive(has)
+        self.load_button.set_sensitive(has)
 
     def refresh(self) -> None:
         def job():
@@ -117,8 +229,25 @@ class HostlistScreen:
                 for item in payload.get("entries", [])
             ]
             self._render()
+            # После загрузки источника показываем, что именно загрузилось и
+            # сколько всего доменов стало в hostlist.
+            if self._pending_source_note is not None:
+                self._set_source_note(
+                    self._pending_source_note, int(payload.get("total", 0))
+                )
+                self._pending_source_note = None
 
         run_in_thread(job, on_done=done)
+
+    def _set_source_note(self, name: str, total: int) -> None:
+        """Информационная надпись перед списком доменов."""
+
+        self.source_note.set_text(
+            _("Загружен список {name}, всего доменов {total}.").format(
+                name=name, total=total
+            )
+        )
+        self.source_note.show()
 
     def _render(self) -> None:
         """Показать домены; фильтр при этом ищет по всему списку.
@@ -159,7 +288,8 @@ class HostlistScreen:
         return [model[path][0] for path in paths]
 
     def add_selected(self) -> None:
-        raw = self.entry.get_text()
+        buffer = self.entry.get_buffer()
+        raw = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
         domains = hostlist.parse_list_text(raw)
         if not domains:
             common.message(self.app, _("Введите хотя бы один корректный домен"))
@@ -248,7 +378,7 @@ class HostlistScreen:
             if payload.get("restarted") is False:
                 message += _(" (zapret не перезапущен)")
             common.toast(self.app, message)
-            self.entry.set_text("")
+            self.entry.get_buffer().set_text("")
             self.refresh()
 
         def failed(exc: Exception) -> None:
@@ -340,6 +470,8 @@ class HostlistScreen:
         self.load_button.set_sensitive(False)
 
         def job():
+            if script.startswith("file:"):
+                return api.import_hostlist(self.app.cfg, list_file=script[5:])
             return api.load_hostlist_source(self.app.cfg, script)
 
         def done(result) -> None:
@@ -348,7 +480,11 @@ class HostlistScreen:
             if code != api.EXIT_OK or payload.get("ok") is False:
                 common.message(self.app, str(payload.get("error") or _("Ошибка загрузки")))
                 return
-            common.toast(self.app, _("Список загружен: {script}").format(script=script))
+            label = script[5:] if script.startswith("file:") else script
+            common.toast(self.app, _("Список загружен: {script}").format(script=Path(label).name))
+            self._pending_source_note = self._source_labels.get(
+                script, Path(label).name
+            )
             self.refresh()
 
         def failed(exc: Exception) -> None:

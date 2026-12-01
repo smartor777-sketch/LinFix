@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from . import (
     blockcheck,
     cfdomains,
+    cfmemory,
     doctor,
     guard,
     helper,
@@ -1116,6 +1117,16 @@ def remove_from_hostlist(
         return EXIT_ERROR, {"ok": False, "error": f"hostlist.remove: {exc}"}
 
 
+def zapret_hosts_user_file(cfg: Config) -> Path | None:
+    """Путь к zapret-hosts-user.txt в установленном zapret."""
+
+    info = zapret.detect_zapret(cfg.zapret.service)
+    if not info.install_dir:
+        return None
+    path = Path(info.install_dir) / "ipset" / "zapret-hosts-user.txt"
+    return path if path.is_file() else None
+
+
 def hostlist_sources(cfg: Config) -> list[tuple[str, str]]:
     """Скрипты-источники списков, доступные в установленном zapret."""
 
@@ -1163,6 +1174,80 @@ def check_cf_path(limit: int = 3, timeout: float = 5.0) -> dict[str, object]:
         return {"ok": 0, "total": 0, "error": str(exc)}
     ok = sum(1 for _host, alive, _detail in results if alive)
     return {"ok": ok, "total": len(results), "results": results}
+
+
+def cfmemory_status() -> tuple[int, dict[str, object]]:
+    """P5: current network + remembered CF domain (privacy-safe IDs only)."""
+
+    try:
+        return EXIT_OK, {"ok": True, **cfmemory.status()}
+    except (OSError, ValueError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+
+
+def cfmemory_remember(
+    domain: str,
+    *,
+    name: str | None = None,
+    ttl_seconds: int = cfmemory.DEFAULT_TTL_SECONDS,
+) -> tuple[int, dict[str, object]]:
+    """Manually remember an already checked CF domain for current network."""
+
+    try:
+        entry = cfmemory.remember(domain, name=name, ttl_seconds=ttl_seconds, source="manual")
+    except (OSError, ValueError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, "entry": entry.to_dict(), **cfmemory.status()}
+
+
+def cfmemory_rename(
+    name: str, *, network_key: str | None = None, network_id: str | None = None
+) -> tuple[int, dict[str, object]]:
+    """Rename current or selected network, preserving entries across DNS variants."""
+
+    try:
+        touched = cfmemory.rename_network(name, network_key=network_key, network_id=network_id)
+    except (OSError, ValueError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, "touched": touched, **cfmemory.status()}
+
+
+def cfmemory_check(*, timeout: float = 8.0) -> tuple[int, dict[str, object]]:
+    """Run P5 live recheck of remembered domain with ordinary pool fallback."""
+
+    before = cfmemory.status()
+    ok = guard.h2_works_now(timeout=timeout)
+    after = cfmemory.status()
+    return (
+        EXIT_OK if ok else EXIT_CHECK_FAILED,
+        {
+            "ok": ok,
+            "check": "kws2.<cf-domain>: TLS + HTTP/2 POST 256 KiB; remembered first; pool fallback",
+            "remembered_before": before.get("remembered"),
+            "remembered_after": after.get("remembered"),
+            **{key: value for key, value in after.items() if key not in {"remembered"}},
+        },
+    )
+
+
+def cfmemory_reset(*, all_networks: bool = True) -> tuple[int, dict[str, object]]:
+    """Reset CF-domain memory; writes backup first."""
+
+    try:
+        result = cfmemory.reset_memory(all_networks=all_networks)
+    except (OSError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, **result}
+
+
+def cfmemory_forget(*, network_key: str | None = None) -> tuple[int, dict[str, object]]:
+    """Forget current or selected network (all its DNS variants)."""
+
+    try:
+        forgotten = cfmemory.forget(network_key=network_key)
+    except (OSError, cfmemory.CfMemoryError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, {"ok": True, "forgotten": forgotten, **cfmemory.status()}
 
 
 def neutralize_zapret_hostlist_args(cfg: Config) -> tuple[int, dict[str, object]]:
@@ -1765,21 +1850,6 @@ def hostlist_sources(cfg: Config) -> list[tuple[str, str]]:
     return hostlist_mod.list_sources(Path(info.install_dir) / "ipset")
 
 
-def load_hostlist_source(cfg: Config, script: str) -> tuple[int, dict[str, object]]:
-    """Загрузить готовый список через штатный скрипт zapret (root)."""
-
-    info = zapret.detect_zapret(cfg.zapret.service)
-    directory = Path(info.install_dir) / "ipset" if info.install_dir else Path("/opt/zapret2/ipset")
-    try:
-        return util.run_helper(
-            "hostlist.load_source",
-            ["--script", script, "--ipset-dir", str(directory)],
-            timeout=900,
-        )
-    except util.NetfixError as exc:
-        return EXIT_NO_RIGHTS, {"ok": False, "error": str(exc)}
-    except util.CommandError as exc:
-        return EXIT_ERROR, {"ok": False, "error": f"hostlist.load_source: {exc}"}
 
 
 def zapret_hostlist_arg_problems(cfg: Config) -> list[str]:

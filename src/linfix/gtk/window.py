@@ -21,10 +21,10 @@ from .screens import (
 PAGES: list[tuple[str, str]] = [
     ("status", _("Статус")),
     ("setup", _("Мастер настройки")),
-    ("domains", _("Домены")),
-    ("hostlist", _("Списки")),
-    ("sitecheck", _("Сайты")),
     ("doctor", _("Диагностика")),
+    ("domains", _("TgWsProxy")),
+    ("hostlist", _("Zapret")),
+    ("sitecheck", _("Сайты")),
     ("settings", _("Настройки")),
     ("logs", _("Логи")),
     ("help", _("Справка")),
@@ -118,6 +118,49 @@ switch slider {
     font-size: 17px;
 }
 
+/* Видимое поле ввода доменов для добавления в «Списки». */
+#domain-input-scroll,
+.domain-input-scroll {
+    border: 1px solid #9aa1ab;
+    border-radius: 4px;
+    background-color: #ffffff;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+    min-height: 72px;
+    min-width: 640px;
+}
+#domain-input-scroll textview,
+.domain-input-scroll textview,
+#domain-input-scroll text,
+.domain-input-scroll text {
+    background-color: #ffffff;
+    color: #111111;
+}
+
+/* Явный, не overlay-scrollbar для списка доменов в «Списки». */
+#hostlist-scroll {
+    border: 1px solid #b8bdc4;
+}
+#hostlist-scroll scrollbar {
+    min-width: 12px;
+    min-height: 12px;
+    background-color: #e8eaed;
+    border: 1px solid #b8bdc4;
+}
+#hostlist-scroll scrollbar slider {
+    background-color: #8b929c;
+    border-radius: 6px;
+    min-width: 10px;
+    min-height: 24px;
+}
+#hostlist-scroll scrollbar slider:hover {
+    background-color: #6f7782;
+}
+
+/* Подпись над полем добавления доменов в «Списки». */
+.add-domains-label {
+    font-weight: bold;
+}
+
 /* Подзаголовок внутри раздела: «Показать:», «Текущая», «Профили desync». */
 .section-title {
     font-weight: bold;
@@ -127,6 +170,11 @@ switch slider {
 /* Курсивная подсказка сразу под заголовком экрана. */
 .hint-italic {
     font-style: italic;
+}
+
+/* Информационная надпись перед списком доменов после загрузки источника. */
+.source-note {
+    font-weight: bold;
 }
 
 /* Кнопка сохранения настроек: компактная, по центру, заметная. */
@@ -346,10 +394,10 @@ class NetFixWindow(Gtk.ApplicationWindow):
         screen_classes = [
             StatusScreen,
             SetupScreen,
+            DoctorScreen,
             DomainsScreen,
             HostlistScreen,
             SiteCheckScreen,
-            DoctorScreen,
             SettingsScreen,
             LogsScreen,
             HelpScreen,
