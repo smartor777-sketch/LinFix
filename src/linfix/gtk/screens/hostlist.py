@@ -36,7 +36,10 @@ class HostlistScreen:
         self.entry_label = common.label(
             _("Домены для добавления (через пробел, запятую или с новой строки):"),
             wrap=True,
+            css_class="add-domains-label",
         )
+        self.entry_label.set_margin_top(8)
+        self.entry_label.set_margin_bottom(2)
         self.entry = Gtk.TextView()
         self.entry.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         self.entry.set_hexpand(False)

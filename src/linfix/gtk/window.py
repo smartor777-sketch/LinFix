@@ -156,6 +156,11 @@ switch slider {
     background-color: #6f7782;
 }
 
+/* Подпись над полем добавления доменов в «Списки». */
+.add-domains-label {
+    font-weight: bold;
+}
+
 /* Подзаголовок внутри раздела: «Показать:», «Текущая», «Профили desync». */
 .section-title {
     font-weight: bold;
