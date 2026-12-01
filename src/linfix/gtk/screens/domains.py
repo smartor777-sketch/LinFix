@@ -17,6 +17,7 @@ from . import common
 SOURCE_GITHUB = "github"
 SOURCE_USER = "user"
 SOURCE_MODES = (SOURCE_GITHUB, SOURCE_USER)
+MEMORY_SOURCE_MANUAL = "manual"
 
 
 class DomainsScreen:
@@ -27,7 +28,7 @@ class DomainsScreen:
         # Какой список показывать: сохранённый с GitHub или текущий
         # пользовательский (он же — реальная ротация TgWsProxy).
         self.source_combo = Gtk.ComboBoxText()
-        self.source_combo.append(SOURCE_GITHUB, _("Список с GitHub"))
+        self.source_combo.append(SOURCE_GITHUB, _("Список с GitHub (неизменяемый)"))
         self.source_combo.append(SOURCE_USER, _("Пользовательский (ротация)"))
         self.source_combo.set_active_id(SOURCE_GITHUB)
         self.source_combo.connect("changed", self._on_source_changed)
@@ -87,9 +88,21 @@ class DomainsScreen:
             css_class="hint-italic",
         )
         self.memory_label = common.label(_("—"), wrap=True)
+        self.memory_current_title = common.label(_("Текущий CF-домен для сохранения"), css_class="section-title")
+        self.memory_current_domain_label = common.label(_("—"), wrap=True)
+        self.memory_source_combo = Gtk.ComboBoxText()
+        self.memory_source_combo.append(SOURCE_GITHUB, _("Источник CF-домена: список с GitHub"))
+        self.memory_source_combo.append(SOURCE_USER, _("Источник CF-домена: пользовательский"))
+        self.memory_source_combo.append(MEMORY_SOURCE_MANUAL, _("Источник CF-домена: ввести вручную"))
+        self.memory_domain_combo = Gtk.ComboBoxText()
+        self.memory_domain_combo.set_hexpand(True)
+        self.memory_source_combo.set_active_id(SOURCE_GITHUB)
+        self.memory_source_combo.connect("changed", self._on_memory_source_changed)
+        self.memory_domain_combo.connect("changed", self._on_memory_domain_changed)
         self.memory_domain_entry = common.entry()
         self.memory_domain_entry.set_placeholder_text(_("CF-домен, например pclead.co.uk"))
         self.memory_domain_entry.set_hexpand(True)
+        self.memory_domain_entry.connect("changed", lambda _entry: self._update_memory_current_domain())
         self.memory_name_entry = common.entry()
         self.memory_name_entry.set_placeholder_text(_("Название сети: Домашний, Мобильный, Кафе…"))
         self.memory_rename_button = common.button(_("Сохранить название"), self.rename_memory)
@@ -107,17 +120,24 @@ class DomainsScreen:
         self._memory_entries: list[dict[str, object]] = []
         self._memory_current_key = ""
         self._memory_current_name = ""
-        memory_row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        memory_domain_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        common.pack(memory_domain_row, self.memory_domain_entry)
-        common.pack(memory_domain_row, self.memory_remember_button)
-        common.pack(memory_row, memory_domain_row)
-        common.pack(memory_row, self.memory_combo)
+        self.memory_current_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        common.pack(self.memory_current_box, self.memory_current_title)
+        common.pack(self.memory_current_box, self.memory_label)
+        common.pack(self.memory_current_box, self.memory_current_domain_label)
+        common.pack(self.memory_current_box, self.memory_source_combo)
+        common.pack(self.memory_current_box, self.memory_domain_combo)
+        common.pack(self.memory_current_box, self.memory_domain_entry)
+        common.pack(self.memory_current_box, self.memory_remember_button)
+
+        self.memory_saved_title = common.label(_("Сохранённые сети / DNS-варианты"), css_class="section-title")
+        self.memory_saved_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        common.pack(self.memory_saved_box, self.memory_saved_title)
+        common.pack(self.memory_saved_box, self.memory_combo)
         memory_name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.memory_name_entry.set_hexpand(True)
         common.pack(memory_name_row, self.memory_name_entry)
         common.pack(memory_name_row, self.memory_rename_button)
-        common.pack(memory_row, memory_name_row)
+        common.pack(self.memory_saved_box, memory_name_row)
         memory_actions = Gtk.FlowBox()
         memory_actions.set_selection_mode(Gtk.SelectionMode.NONE)
         memory_actions.set_max_children_per_line(4)
@@ -127,7 +147,8 @@ class DomainsScreen:
         memory_actions.add(self.memory_check_button)
         memory_actions.add(self.memory_forget_button)
         memory_actions.add(self.memory_reset_button)
-        common.pack(memory_row, memory_actions)
+        common.pack(self.memory_saved_box, memory_actions)
+        common.pack(self.memory_saved_box, self.memory_suggestions)
 
         # Кнопки — до списка, как привычнее: действие → результат.
         # Gtk.Box не переносит детей: шесть кнопок в ряд требуют ~985 px и
@@ -160,8 +181,6 @@ class DomainsScreen:
             self.test_button,
             self.test_all_button,
             self.profile_button,
-            self.add_button,
-            self.remove_button,
             self.add_rotation_button,
             self.remove_rotation_button,
         ):
@@ -195,10 +214,8 @@ class DomainsScreen:
 
         common.pack(self.memory_mode_box, self.memory_title)
         common.pack(self.memory_mode_box, self.memory_hint)
-        common.pack(self.memory_mode_box, self.memory_label)
-        common.pack(self.memory_mode_box, common.label(_("Сохранённые сети / DNS-варианты (выбор ниже):")))
-        common.pack(self.memory_mode_box, memory_row)
-        common.pack(self.memory_mode_box, self.memory_suggestions)
+        common.pack(self.memory_mode_box, self.memory_current_box)
+        common.pack(self.memory_mode_box, self.memory_saved_box)
 
         self.mode_stack.add_named(self.rotation_mode_box, "rotation")
         self.mode_stack.add_named(self.memory_mode_box, "memory")
@@ -242,6 +259,7 @@ class DomainsScreen:
         self._source = source
         self._fill_table()
         self._sync_buttons()
+        self._fill_memory_domain_choices()
 
     def _domains_for_source(self, payload: dict[str, object]) -> list[str]:
         if self._source == SOURCE_USER:
@@ -262,6 +280,8 @@ class DomainsScreen:
             else:
                 status = _("ROTATION")
             self.store.append([domain in previous, domain, status, ""])
+        self._fill_memory_domain_choices()
+        self._update_memory_current_domain()
 
     def _sync_buttons(self) -> None:
         """Кнопки, которые меняют списки, имеют смысл только для своего источника."""
@@ -272,8 +292,6 @@ class DomainsScreen:
         # кнопки помечаем no_show_all: иначе после show_all они снова видны.
         mapping = {
             self.refresh_button: github,
-            self.add_button: github,
-            self.remove_button: github,
             self.add_rotation_button: user,
             self.remove_rotation_button: user,
             self.test_button: True,
@@ -397,12 +415,60 @@ class DomainsScreen:
 
         run_in_thread(lambda: api.cfmemory_forget(network_key=network_key), on_done=done)
 
+    def _memory_available_domains(self) -> list[str]:
+        payload = getattr(self, "_payload", {}) or {}
+        source = self.memory_source_combo.get_active_id() if hasattr(self, "memory_source_combo") else SOURCE_GITHUB
+        if source == SOURCE_USER:
+            return [str(item) for item in payload.get("user_domains") or []]
+        return [str(item) for item in payload.get("domains") or []]
+
+    def _fill_memory_domain_choices(self) -> None:
+        if not hasattr(self, "memory_domain_combo"):
+            return
+        previous = self.memory_domain_combo.get_active_id()
+        domains = self._memory_available_domains()
+        self.memory_domain_combo.remove_all()
+        for domain in domains:
+            self.memory_domain_combo.append(domain, domain)
+        if previous in domains:
+            self.memory_domain_combo.set_active_id(previous)
+        elif domains:
+            self.memory_domain_combo.set_active_id(domains[0])
+        self._update_memory_current_domain()
+
+    def _on_memory_source_changed(self, _combo=None) -> None:
+        self.memory_domain_entry.set_text("")
+        self._fill_memory_domain_choices()
+
+    def _on_memory_domain_changed(self, _combo=None) -> None:
+        self._update_memory_current_domain()
+
+    def _update_memory_current_domain(self) -> None:
+        if not hasattr(self, "memory_current_domain_label"):
+            return
+        typed = self.memory_domain_entry.get_text().strip() if hasattr(self, "memory_domain_entry") else ""
+        source = self.memory_source_combo.get_active_id() or SOURCE_GITHUB if hasattr(self, "memory_source_combo") else SOURCE_GITHUB
+        chosen = self.memory_domain_combo.get_active_id() or "" if hasattr(self, "memory_domain_combo") else ""
+        selected = self._selected() if hasattr(self, "store") else []
+        rotation = selected[0].strip() if selected else ""
+        if source == MEMORY_SOURCE_MANUAL:
+            current = typed
+        else:
+            current = chosen or rotation
+        self.memory_current_domain_label.set_text(
+            _("Текущий CF-домен для сохранения: {domain}").format(domain=current or "—")
+        )
+
     def memory_remember_selected(self, _button=None) -> None:
-        selected = self._selected()
+        source = self.memory_source_combo.get_active_id() or SOURCE_GITHUB
         typed = self.memory_domain_entry.get_text().strip()
-        domain = typed or (selected[0].strip() if selected else "")
+        selected = self._selected()
+        if source == MEMORY_SOURCE_MANUAL:
+            domain = typed
+        else:
+            domain = self.memory_domain_combo.get_active_id() or (selected[0].strip() if selected else "") or typed
         if not domain:
-            common.toast(self.app, _("Введите CF-домен или отметьте его в таблице «Ротация»"))
+            common.toast(self.app, _("Введите CF-домен или выберите его из списка GitHub/пользовательского"))
             return
         name = self.memory_name_entry.get_text().strip() or self._memory_current_name
 
@@ -621,6 +687,7 @@ class DomainsScreen:
 
     def _on_toggled(self, _renderer, path: str) -> None:
         self.store[path][0] = not self.store[path][0]
+        self._update_memory_current_domain()
 
     def _selected(self) -> list[str]:
         return [row[1] for row in self.store if row[0]]
