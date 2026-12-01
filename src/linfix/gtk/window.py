@@ -172,6 +172,11 @@ switch slider {
     font-style: italic;
 }
 
+/* Информационная надпись перед списком доменов после загрузки источника. */
+.source-note {
+    font-weight: bold;
+}
+
 /* Кнопка сохранения настроек: компактная, по центру, заметная. */
 .save-button {
     background-image: none;

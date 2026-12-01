@@ -30,6 +30,19 @@ class HostlistScreen:
         self.box = common.screen_box(_("Списки доменов для «Zapret»"), spacing=6)
 
         self.info = common.label(_("—"), wrap=True)
+        # Пояснение к hostlist: это не отдельный список, а общий файл,
+        # который собирается из остальных списков (Antizapret и т.п.).
+        self.hostlist_hint = common.label(
+            _(
+                "Hostlist — это общий список, составленный из остальных списков "
+                "(Antizapret, Refilter, Реестр, пользовательский)."
+            ),
+            wrap=True,
+            css_class="hint-italic",
+        )
+        # Информационная надпись о последней загрузке источника (Antizapret
+        # и прочие) — показывается прямо перед списком доменов.
+        self.source_note = common.label("", wrap=True, css_class="source-note")
 
         # Ввод доменов для кнопки «Добавить». TextView, чтобы можно было
         # вставлять несколько доменов и переносить строки Enter'ом.
@@ -141,9 +154,11 @@ class HostlistScreen:
 
         top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         common.pack(top, self.info)
+        common.pack(top, self.hostlist_hint)
         common.pack(top, self.filter_entry)
         common.pack(top, self.filter_hint)
         common.pack(self.box, top)
+        common.pack(self.box, self.source_note)
         common.pack(self.box, self.hostlist_scrolled)
 
         add_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -155,6 +170,10 @@ class HostlistScreen:
 
         self._entries: list[hostlist.HostlistEntry] = []
         self._base_info = ""
+        self._source_labels: dict[str, str] = {}
+        # Имя источника, который только что загрузили: после refresh()
+        # показываем «Загружен список …, всего доменов …».
+        self._pending_source_note: str | None = None
         self._load_sources_combo()
         self.refresh()
 
@@ -165,16 +184,21 @@ class HostlistScreen:
 
     def _load_sources_combo(self) -> None:
         self.sources_combo.remove_all()
+        self._source_labels = {}
         try:
             sources = api.hostlist_sources(self.app.cfg)
         except Exception:  # noqa: BLE001 — zapret может быть не установлен
             sources = []
         for script, description in sources:
             self.sources_combo.append(script, f"{description} ({script})")
+            self._source_labels[script] = description
         # Файл пользовательского hostlist zapret — явный 5-й вариант.
         user_file = api.zapret_hosts_user_file(self.app.cfg)
         if user_file and user_file.is_file():
-            self.sources_combo.append(f"file:{user_file}", _("Пользовательский файл zapret (zapret-hosts-user.txt)"))
+            key = f"file:{user_file}"
+            label = _("Пользовательский файл zapret (zapret-hosts-user.txt)")
+            self.sources_combo.append(key, label)
+            self._source_labels[key] = label
         if self.sources_combo.get_model() and len(self.sources_combo.get_model()) > 0:
             self.sources_combo.set_active(0)
         has = bool(self.sources_combo.get_model()) and len(self.sources_combo.get_model()) > 0
@@ -205,8 +229,25 @@ class HostlistScreen:
                 for item in payload.get("entries", [])
             ]
             self._render()
+            # После загрузки источника показываем, что именно загрузилось и
+            # сколько всего доменов стало в hostlist.
+            if self._pending_source_note is not None:
+                self._set_source_note(
+                    self._pending_source_note, int(payload.get("total", 0))
+                )
+                self._pending_source_note = None
 
         run_in_thread(job, on_done=done)
+
+    def _set_source_note(self, name: str, total: int) -> None:
+        """Информационная надпись перед списком доменов."""
+
+        self.source_note.set_text(
+            _("Загружен список {name}, всего доменов {total}.").format(
+                name=name, total=total
+            )
+        )
+        self.source_note.show()
 
     def _render(self) -> None:
         """Показать домены; фильтр при этом ищет по всему списку.
@@ -441,6 +482,9 @@ class HostlistScreen:
                 return
             label = script[5:] if script.startswith("file:") else script
             common.toast(self.app, _("Список загружен: {script}").format(script=Path(label).name))
+            self._pending_source_note = self._source_labels.get(
+                script, Path(label).name
+            )
             self.refresh()
 
         def failed(exc: Exception) -> None:

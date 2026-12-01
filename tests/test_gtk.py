@@ -620,6 +620,44 @@ class HostlistLimitTests(unittest.TestCase):
         app.window.destroy()
 
 
+class HostlistInfoTests(unittest.TestCase):
+    def test_explains_hostlist_is_composed_of_other_lists(self) -> None:
+        """В разделе «Zapret» есть пояснение, что hostlist составлен из списков."""
+
+        from linfix.gtk.app import NetFixApp
+
+        app = NetFixApp()
+        app.do_activate()
+        screen = app.window.screens["hostlist"]
+        text = screen.hostlist_hint.get_text()
+        self.assertIn("Hostlist", text)
+        self.assertIn("составленный из остальных списков", text)
+        app.window.destroy()
+
+    def test_source_note_shown_before_list(self) -> None:
+        """После загрузки источника надпись стоит прямо перед списком доменов."""
+
+        from linfix.gtk.app import NetFixApp
+
+        app = NetFixApp()
+        app.do_activate()
+        screen = app.window.screens["hostlist"]
+
+        screen._set_source_note("Antizapret: список доменов", 1234)
+        self.assertEqual(
+            screen.source_note.get_text(),
+            "Загружен список Antizapret: список доменов, всего доменов 1234.",
+        )
+
+        children = screen.box.get_children()
+        self.assertLess(
+            children.index(screen.source_note),
+            children.index(screen.hostlist_scrolled),
+            "надпись о загрузке должна быть перед списком доменов",
+        )
+        app.window.destroy()
+
+
 class BoldTitlesTests(unittest.TestCase):
     def test_service_headings_are_bold(self) -> None:
         """Заголовки карточек «Статуса» жирные."""
