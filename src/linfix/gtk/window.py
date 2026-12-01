@@ -21,8 +21,8 @@ from .screens import (
 PAGES: list[tuple[str, str]] = [
     ("status", _("Статус")),
     ("setup", _("Мастер настройки")),
-    ("domains", _("Домены TgWsProxy")),
-    ("hostlist", _("Списки доменов для «Zapret»")),
+    ("domains", _("TgWsProxy")),
+    ("hostlist", _("Zapret")),
     ("sitecheck", _("Сайты")),
     ("doctor", _("Диагностика")),
     ("settings", _("Настройки")),
