@@ -27,7 +27,7 @@ SOURCE_LABELS = {
 class HostlistScreen:
     def __init__(self, app) -> None:
         self.app = app
-        self.box = common.screen_box(_("Списки"), spacing=6)
+        self.box = common.screen_box(_("Списки доменов для «Zapret»"), spacing=6)
 
         self.info = common.label(_("—"), wrap=True)
 

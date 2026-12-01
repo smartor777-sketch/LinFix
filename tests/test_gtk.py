@@ -145,8 +145,8 @@ class AppTests(unittest.TestCase):
             [
                 "Статус",
                 "Мастер настройки",
-                "Домены",
-                "Списки",
+                "Домены TgWsProxy",
+                "Списки доменов для «Zapret»",
                 "Сайты",
                 "Диагностика",
                 "Настройки",
@@ -731,7 +731,7 @@ class WindowTitleTests(unittest.TestCase):
         self.assertEqual(window.get_title(), f"LinFix v{version} — Настройки")
 
         window.set_page("hostlist")
-        self.assertEqual(window.get_title(), f"LinFix v{version} — Списки")
+        self.assertEqual(window.get_title(), f"LinFix v{version} — Списки доменов для «Zapret»")
 
         window.set_page("status")
         self.assertEqual(window.get_title(), f"LinFix v{version} — Статус")

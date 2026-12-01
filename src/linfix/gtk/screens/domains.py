@@ -23,7 +23,7 @@ MEMORY_SOURCE_MANUAL = "manual"
 class DomainsScreen:
     def __init__(self, app) -> None:
         self.app = app
-        self.box = common.screen_box(_("Домены \"Zapret\""), spacing=6)
+        self.box = common.screen_box(_("Домены TgWsProxy"), spacing=6)
 
         # Какой список показывать: сохранённый с GitHub или текущий
         # пользовательский (он же — реальная ротация TgWsProxy).
