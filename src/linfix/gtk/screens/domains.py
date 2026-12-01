@@ -168,6 +168,8 @@ class DomainsScreen:
             self.buttons.add(button)
 
         # Галочки: простой и привычный выбор нескольких строк.
+        # Внутренний ScrolledWindow не используем: таблица растёт по содержимому,
+        # а прокрутка остаётся у всей страницы и не режет список до одной строки.
         self.store = Gtk.ListStore(bool, str, str, str)
         self.tree = Gtk.TreeView(model=self.store)
         toggle = Gtk.CellRendererToggle()
@@ -178,7 +180,9 @@ class DomainsScreen:
             renderer = Gtk.CellRendererText()
             self.tree.append_column(Gtk.TreeViewColumn(title, renderer, text=index))
         self.store.set_sort_column_id(1, Gtk.SortType.ASCENDING)
-        self.scrolled = common.scrolled(self.tree)
+        self.tree.set_vexpand(True)
+        self.tree.set_hexpand(True)
+        self.scrolled = self.tree
 
         common.pack(self.rotation_mode_box, self.rotation_label)
         common.pack(self.rotation_mode_box, rotation_row)
