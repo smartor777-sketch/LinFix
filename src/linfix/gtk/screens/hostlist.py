@@ -37,11 +37,11 @@ class HostlistScreen:
         self.entry.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         self.entry.set_hexpand(True)
         self.entry.set_vexpand(False)
-        self.entry.set_size_request(-1, 24)
+        self.entry.set_size_request(-1, 20)
         self.entry.set_left_margin(6)
         self.entry.set_right_margin(6)
-        self.entry.set_top_margin(4)
-        self.entry.set_bottom_margin(4)
+        self.entry.set_top_margin(2)
+        self.entry.set_bottom_margin(2)
         try:
             self.entry.set_placeholder_text(_("домены через пробел, запятую или с новой строки"))
         except (AttributeError, TypeError):
@@ -50,12 +50,16 @@ class HostlistScreen:
         entry_scrolled = Gtk.ScrolledWindow()
         entry_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         entry_scrolled.set_shadow_type(Gtk.ShadowType.IN)
-        entry_scrolled.set_min_content_height(34)
-        entry_scrolled.set_max_content_height(160)
+        entry_scrolled.set_min_content_height(28)
+        entry_scrolled.set_max_content_height(120)
         entry_scrolled.set_hexpand(True)
         entry_scrolled.set_vexpand(False)
         entry_scrolled.set_valign(Gtk.Align.START)
         entry_scrolled.set_overlay_scrolling(False)
+        try:
+            entry_scrolled.set_propagate_natural_height(False)
+        except (AttributeError, TypeError):
+            pass
         entry_scrolled.add(self.entry)
 
         self.store = Gtk.ListStore(str, str)
