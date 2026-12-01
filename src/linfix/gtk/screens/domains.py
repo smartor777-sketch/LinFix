@@ -35,7 +35,7 @@ class DomainsScreen:
         self.source_combo.append(SOURCE_USER, _("Пользовательский (ротация)"))
         self.source_combo.set_active_id(SOURCE_GITHUB)
         self.source_combo.connect("changed", self._on_source_changed)
-        source_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
+        source_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=0)
         self.source_label = common.label(_("Показать:"), css_class="section-title")
         common.pack(source_row, self.source_label)
         common.pack(source_row, self.source_combo)
@@ -54,12 +54,14 @@ class DomainsScreen:
         self.mode_stack = Gtk.Stack()
         self.mode_stack.set_homogeneous(False)
         self.mode_stack.set_hexpand(True)
-        self.rotation_mode_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.memory_mode_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.rotation_mode_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.memory_mode_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         common.pack(self.box, self.mode_stack)
 
         self.info = common.label(_("—"), wrap=True)
         self.note = common.label(_(""), wrap=True)
+        self.note.set_no_show_all(True)
+        self.note.set_visible(False)
 
         # Источник ротации показываем отдельно: это конфиг TgWsProxy,
         # а не список доменов для hostlist zapret.
@@ -80,7 +82,7 @@ class DomainsScreen:
         self.rotation_combo.append(api.ROTATION_USER, _("Пользовательские домены"))
         self.rotation_combo.append(api.ROTATION_GITHUB, _("Домены с GitHub (авто)"))
         self.rotation_apply = common.button(_("Применить"), self.apply_rotation)
-        rotation_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
+        rotation_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=0)
         common.pack(rotation_row, self.rotation_combo)
         common.pack(rotation_row, self.rotation_apply)
         self._rotation_mode: str | None = None
@@ -144,7 +146,7 @@ class DomainsScreen:
         self._memory_entries: list[dict[str, object]] = []
         self._memory_current_key = ""
         self._memory_current_name = ""
-        self.memory_current_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.memory_current_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         common.pack(self.memory_current_box, self.memory_current_title)
         common.pack(self.memory_current_box, self.memory_label)
         common.pack(self.memory_current_box, self.memory_current_domain_label)
@@ -154,7 +156,7 @@ class DomainsScreen:
         common.pack(self.memory_current_box, self.memory_remember_button)
 
         self.memory_saved_title = common.label(_("Сохранённые сети / DNS-варианты"), css_class="section-title")
-        self.memory_saved_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.memory_saved_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         common.pack(self.memory_saved_box, self.memory_saved_title)
         common.pack(self.memory_saved_box, self.memory_combo)
         memory_name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
