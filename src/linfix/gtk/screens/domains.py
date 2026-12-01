@@ -70,6 +70,8 @@ class DomainsScreen:
         self.memory_rename_button = common.button(_("Сохранить название"), self.rename_memory)
         self.memory_reset_button = common.button(_("Сбросить память CF-доменов"), self.reset_memory)
         self.memory_forget_button = common.button(_("Забыть эту сеть"), self.forget_memory)
+        self.memory_remember_button = common.button(_("Запомнить выбранный CF-домен"), self.memory_remember_selected)
+        self.memory_check_button = common.button(_("Проверить запомненный"), self.memory_check_remembered)
         self.memory_suggestions = common.label(
             _("Разные сети можно называть по-разному: Домашний, Мобильный, Кафе или любое своё имя."), wrap=True
         )
@@ -93,6 +95,8 @@ class DomainsScreen:
         memory_actions.set_min_children_per_line(1)
         memory_actions.set_row_spacing(4)
         memory_actions.set_column_spacing(6)
+        memory_actions.add(self.memory_remember_button)
+        memory_actions.add(self.memory_check_button)
         memory_actions.add(self.memory_forget_button)
         memory_actions.add(self.memory_reset_button)
         common.pack(memory_row, memory_actions)
@@ -334,6 +338,38 @@ class DomainsScreen:
                 common.message(self.app, str(payload.get("error") or _("Не удалось забыть сеть")))
 
         run_in_thread(lambda: api.cfmemory_forget(network_key=network_key), on_done=done)
+
+    def memory_remember_selected(self, _button=None) -> None:
+        selected = self._selected()
+        domain = selected[0].strip() if selected else ""
+        if not domain:
+            common.toast(self.app, _("Отметьте CF-домен в таблице"))
+            return
+        name = self.memory_name_entry.get_text().strip() or self._memory_current_name
+
+        def done(result) -> None:
+            code, payload = result
+            if code == api.EXIT_OK and payload.get("ok"):
+                common.toast(self.app, _("CF-домен запомнен; он будет перепроверен перед использованием"))
+                self.refresh_memory()
+            else:
+                common.message(self.app, str(payload.get("error") or _("Не удалось запомнить домен")))
+
+        run_in_thread(lambda: api.cfmemory_remember(domain, name=name), on_done=done)
+
+    def memory_check_remembered(self, _button=None) -> None:
+        self.memory_check_button.set_sensitive(False)
+
+        def done(result) -> None:
+            self.memory_check_button.set_sensitive(True)
+            code, payload = result
+            if code == api.EXIT_OK and payload.get("ok"):
+                common.message(self.app, _("P5-проверка пройдена.\n\nЧто проверяется: {check}").format(check=payload.get("check") or ""))
+            else:
+                common.message(self.app, _("P5-проверка не пройдена. Обычный fallback-подбор был выполнен; см. текущий CF-домен."))
+            self.refresh_memory()
+
+        run_in_thread(api.cfmemory_check, on_done=done)
 
     def reset_memory(self, _button=None) -> None:
         confirm = Gtk.MessageDialog(

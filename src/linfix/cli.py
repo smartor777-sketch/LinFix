@@ -1411,6 +1411,8 @@ def cmd_cf_memory(cfg: Config, args: argparse.Namespace) -> int:
         code, payload = api.cfmemory_remember(
             args.domain, name=getattr(args, "name", None), ttl_seconds=args.ttl
         )
+    elif command == "check":
+        code, payload = api.cfmemory_check(timeout=args.timeout)
     elif command == "reset":
         code, payload = api.cfmemory_reset(all_networks=not args.current)
     elif command == "forget":
@@ -1447,6 +1449,11 @@ def cmd_cf_memory(cfg: Config, args: argparse.Namespace) -> int:
         print(f"Память CF-доменов сброшена; удалено записей: {payload.get('removed', 0)}")
         for backup in payload.get("backups") or []:
             print(f"Бэкап: {backup}")
+    elif command == "check":
+        remembered = payload.get("remembered_after") or {}
+        print("P5-проверка: OK" if payload.get("ok") else "P5-проверка: FAIL")
+        print(f"Что проверяется: {payload.get('check')}")
+        print(f"Запомненный CF-домен: {remembered.get('cf_domain') or '—'}")
     elif command == "forget":
         print("Записи текущей сети удалены" if payload.get("forgotten") else "Для текущей сети нечего удалять")
     return code
@@ -1517,6 +1524,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_memory_remember.add_argument("--name")
     p_memory_remember.add_argument("--ttl", type=int, default=86400)
     p_memory_remember.add_argument("--json", action="store_true")
+    p_memory_check = memory_sub.add_parser("check", help="live-перепроверить запомненный домен + fallback и обновить кэш")
+    p_memory_check.add_argument("--timeout", type=float, default=8.0)
+    p_memory_check.add_argument("--json", action="store_true")
+
     p_memory_reset = memory_sub.add_parser("reset", help="сбросить память с бэкапом")
     p_memory_reset.add_argument("--current", action="store_true", help="только текущую сеть, а не всю память")
     p_memory_reset.add_argument("--json", action="store_true")

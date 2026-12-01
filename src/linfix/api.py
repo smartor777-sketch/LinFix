@@ -1202,6 +1202,24 @@ def cfmemory_rename(
     return EXIT_OK, {"ok": True, "touched": touched, **cfmemory.status()}
 
 
+def cfmemory_check(*, timeout: float = 8.0) -> tuple[int, dict[str, object]]:
+    """Run P5 live recheck of remembered domain with ordinary pool fallback."""
+
+    before = cfmemory.status()
+    ok = guard.h2_works_now(timeout=timeout)
+    after = cfmemory.status()
+    return (
+        EXIT_OK if ok else EXIT_CHECK_FAILED,
+        {
+            "ok": ok,
+            "check": "kws2.<cf-domain>: TLS + HTTP/2 POST 256 KiB; remembered first; pool fallback",
+            "remembered_before": before.get("remembered"),
+            "remembered_after": after.get("remembered"),
+            **{key: value for key, value in after.items() if key not in {"remembered"}},
+        },
+    )
+
+
 def cfmemory_reset(*, all_networks: bool = True) -> tuple[int, dict[str, object]]:
     """Reset CF-domain memory; writes backup first."""
 
