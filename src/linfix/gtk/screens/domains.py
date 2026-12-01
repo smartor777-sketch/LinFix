@@ -180,8 +180,9 @@ class DomainsScreen:
             renderer = Gtk.CellRendererText()
             self.tree.append_column(Gtk.TreeViewColumn(title, renderer, text=index))
         self.store.set_sort_column_id(1, Gtk.SortType.ASCENDING)
-        self.tree.set_vexpand(True)
+        self.tree.set_vexpand(False)
         self.tree.set_hexpand(True)
+        self.tree.set_valign(Gtk.Align.START)
         self.scrolled = self.tree
 
         common.pack(self.rotation_mode_box, self.rotation_label)
@@ -190,7 +191,7 @@ class DomainsScreen:
         common.pack(self.rotation_mode_box, self.info)
         common.pack(self.rotation_mode_box, self.note)
         common.pack(self.rotation_mode_box, self.buttons)
-        common.pack_expand(self.rotation_mode_box, self.scrolled)
+        common.pack(self.rotation_mode_box, self.scrolled)
 
         common.pack(self.memory_mode_box, self.memory_title)
         common.pack(self.memory_mode_box, self.memory_hint)
