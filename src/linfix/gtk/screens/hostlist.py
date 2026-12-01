@@ -31,29 +31,32 @@ class HostlistScreen:
 
         self.info = common.label(_("—"), wrap=True)
 
-        # Ввод доменов списком: однострочное поле не умеет принимать Enter,
-        # поэтому используем многострочный TextView с прокруткой и растяжением.
+        # Ввод доменов для кнопки «Добавить». TextView, чтобы можно было
+        # вставлять несколько доменов и переносить строки Enter'ом.
+        self.entry_label = common.label(
+            _("Домены для добавления (через пробел, запятую или с новой строки):"),
+            wrap=True,
+        )
         self.entry = Gtk.TextView()
         self.entry.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        self.entry.set_hexpand(True)
+        self.entry.set_hexpand(False)
         self.entry.set_vexpand(False)
-        self.entry.set_size_request(-1, 20)
+        self.entry.set_size_request(720, 56)
         self.entry.set_left_margin(6)
         self.entry.set_right_margin(6)
-        self.entry.set_top_margin(2)
-        self.entry.set_bottom_margin(2)
-        try:
-            self.entry.set_placeholder_text(_("домены через пробел, запятую или с новой строки"))
-        except (AttributeError, TypeError):
-            # Старые GTK не имеют placeholder у TextView; ввод от этого не зависит.
-            pass
+        self.entry.set_top_margin(4)
+        self.entry.set_bottom_margin(4)
         entry_scrolled = Gtk.ScrolledWindow()
         entry_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         entry_scrolled.set_shadow_type(Gtk.ShadowType.IN)
-        entry_scrolled.set_min_content_height(28)
+        entry_scrolled.set_min_content_height(56)
         entry_scrolled.set_max_content_height(120)
-        entry_scrolled.set_hexpand(True)
+        entry_scrolled.set_min_content_width(640)
+        entry_scrolled.set_max_content_width(1040)
+        entry_scrolled.set_size_request(720, 56)
+        entry_scrolled.set_hexpand(False)
         entry_scrolled.set_vexpand(False)
+        entry_scrolled.set_halign(Gtk.Align.START)
         entry_scrolled.set_valign(Gtk.Align.START)
         entry_scrolled.set_overlay_scrolling(False)
         try:
@@ -76,12 +79,18 @@ class HostlistScreen:
         self.filter_entry.set_tooltip_text(
             _("Подстрока — любая часть домена. Например, «google» найдёт google.com и www.google.co.uk. Регистр не важен; регулярные выражения не используются.")
         )
+        self.filter_entry.set_hexpand(False)
+        self.filter_entry.set_halign(Gtk.Align.START)
+        self.filter_entry.set_size_request(720, -1)
         self.filter_entry.connect("changed", lambda *_: self.refresh())
         self.filter_hint = common.label(
-            _("Фильтр по подстроке: введите любую часть домена, например «google»; поиск идёт по всему списку, регистр не важен."),
+            _("Подстрока — любая часть домена, например «google». Регистр не важен."),
             wrap=True,
             css_class="hint-italic",
         )
+        self.filter_hint.set_hexpand(False)
+        self.filter_hint.set_halign(Gtk.Align.START)
+        self.filter_hint.set_max_width_chars(80)
 
         self.buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=8)
         self.add_button = common.button(_("Добавить"), lambda _: self.add_selected())
@@ -124,6 +133,7 @@ class HostlistScreen:
 
         top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         common.pack(top, self.info)
+        common.pack(top, self.entry_label)
         common.pack(top, entry_scrolled)
         common.pack(top, self.filter_entry)
         common.pack(top, self.filter_hint)
