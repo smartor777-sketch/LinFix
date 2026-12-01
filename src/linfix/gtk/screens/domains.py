@@ -1,4 +1,4 @@
-"""Экран «Домены»: CF-домены TgWsProxy (список для прокси, не для zapret).
+"""Экран «Домены TgWsProxy»: ротация и память рабочего CF-домена.
 
 Сверху — пояснение и кнопки, ниже — таблица с галочками. Тест TLS и удаление
 применяются к отмеченным доменам; «весь список» — отдельной кнопкой.
@@ -22,7 +22,7 @@ SOURCE_MODES = (SOURCE_GITHUB, SOURCE_USER)
 class DomainsScreen:
     def __init__(self, app) -> None:
         self.app = app
-        self.box = common.screen_box(_("Домены"))
+        self.box = common.screen_box(_("Домены TgWsProxy"))
 
         # Какой список показывать: сохранённый с GitHub или текущий
         # пользовательский (он же — реальная ротация TgWsProxy).
@@ -36,6 +36,23 @@ class DomainsScreen:
         common.pack(source_row, self.source_label)
         common.pack(source_row, self.source_combo)
         self._source: str = SOURCE_GITHUB
+
+        # Два широких режима, как в «Диагностике».
+        self.mode_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_bottom=8)
+        self.mode_buttons.set_homogeneous(True)
+        self.mode_buttons.set_hexpand(True)
+        self.rotation_mode_button = common.button(_("Ротация"), lambda _: self.set_mode("rotation"), css_class="tab-button")
+        self.memory_mode_button = common.button(_("Запомнить CF домен"), lambda _: self.set_mode("memory"), css_class="tab-button")
+        for mode_button in (self.rotation_mode_button, self.memory_mode_button):
+            mode_button.set_hexpand(True)
+            common.pack(self.mode_buttons, mode_button)
+        common.pack(self.box, self.mode_buttons)
+        self.mode_stack = Gtk.Stack()
+        self.mode_stack.set_homogeneous(False)
+        self.mode_stack.set_hexpand(True)
+        self.rotation_mode_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.memory_mode_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        common.pack(self.box, self.mode_stack)
 
         self.info = common.label(_("—"), wrap=True)
         self.note = common.label(_(""), wrap=True)
@@ -63,8 +80,16 @@ class DomainsScreen:
 
         # P5: per-network memory for a working CF domain + DNS context.
         # Only hashes are shown; SSID/MAC/resolver/UUID are never rendered.
-        self.memory_title = common.label(_("Память CF-доменов по сети"), css_class="section-title")
+        self.memory_title = common.label(_("Запомнить CF домен"), css_class="section-title")
+        self.memory_hint = common.label(
+            _("Можно запомнить CF домен для текущей сети или выбрать из сохранённых вариантов, но при проблемах с запомненным доменом всё равно будет проводиться ротация CF доменов."),
+            wrap=True,
+            css_class="hint-italic",
+        )
         self.memory_label = common.label(_("—"), wrap=True)
+        self.memory_domain_entry = common.entry()
+        self.memory_domain_entry.set_placeholder_text(_("CF-домен, например pclead.co.uk"))
+        self.memory_domain_entry.set_hexpand(True)
         self.memory_name_entry = common.entry()
         self.memory_name_entry.set_placeholder_text(_("Название сети: Домашний, Мобильный, Кафе…"))
         self.memory_rename_button = common.button(_("Сохранить название"), self.rename_memory)
@@ -83,6 +108,10 @@ class DomainsScreen:
         self._memory_current_key = ""
         self._memory_current_name = ""
         memory_row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        memory_domain_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        common.pack(memory_domain_row, self.memory_domain_entry)
+        common.pack(memory_domain_row, self.memory_remember_button)
+        common.pack(memory_row, memory_domain_row)
         common.pack(memory_row, self.memory_combo)
         memory_name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.memory_name_entry.set_hexpand(True)
@@ -95,7 +124,6 @@ class DomainsScreen:
         memory_actions.set_min_children_per_line(1)
         memory_actions.set_row_spacing(4)
         memory_actions.set_column_spacing(6)
-        memory_actions.add(self.memory_remember_button)
         memory_actions.add(self.memory_check_button)
         memory_actions.add(self.memory_forget_button)
         memory_actions.add(self.memory_reset_button)
@@ -152,24 +180,49 @@ class DomainsScreen:
         self.store.set_sort_column_id(1, Gtk.SortType.ASCENDING)
         self.scrolled = common.scrolled(self.tree)
 
-        common.pack(self.box, self.rotation_label)
-        common.pack(self.box, rotation_row)
-        common.pack(self.box, source_row)
-        common.pack(self.box, self.info)
-        common.pack(self.box, self.note)
-        common.pack(self.box, self.memory_title)
-        common.pack(self.box, self.memory_label)
-        common.pack(self.box, common.label(_("Сохранённые сети / DNS-варианты (выбор ниже):")))
-        common.pack(self.box, memory_row)
-        common.pack(self.box, self.memory_suggestions)
-        common.pack(self.box, self.buttons)
-        common.pack_expand(self.box, self.scrolled)
+        common.pack(self.rotation_mode_box, self.rotation_label)
+        common.pack(self.rotation_mode_box, rotation_row)
+        common.pack(self.rotation_mode_box, source_row)
+        common.pack(self.rotation_mode_box, self.info)
+        common.pack(self.rotation_mode_box, self.note)
+        common.pack(self.rotation_mode_box, self.buttons)
+        common.pack_expand(self.rotation_mode_box, self.scrolled)
+
+        common.pack(self.memory_mode_box, self.memory_title)
+        common.pack(self.memory_mode_box, self.memory_hint)
+        common.pack(self.memory_mode_box, self.memory_label)
+        common.pack(self.memory_mode_box, common.label(_("Сохранённые сети / DNS-варианты (выбор ниже):")))
+        common.pack(self.memory_mode_box, memory_row)
+        common.pack(self.memory_mode_box, self.memory_suggestions)
+
+        self.mode_stack.add_named(self.rotation_mode_box, "rotation")
+        self.mode_stack.add_named(self.memory_mode_box, "memory")
 
         self._domains: list[str] = []
         self._payload: dict[str, object] = {}
         self._sync_buttons()
+        self.set_mode("rotation")
         self.refresh()
         self.refresh_memory()
+
+    def set_mode(self, mode: str) -> None:
+        """Показать «Ротация» или «Запомнить CF домен»."""
+
+        if mode not in {"rotation", "memory"}:
+            return
+        self.mode = mode
+        self.mode_stack.set_visible_child_name(mode)
+        for name, button in (("rotation", self.rotation_mode_button), ("memory", self.memory_mode_button)):
+            context = button.get_style_context()
+            if name == mode:
+                context.add_class("active")
+            else:
+                context.remove_class("active")
+        window = getattr(self.app, "window", None)
+        if getattr(window, "scrolled", None) is not None:
+            scroll = getattr(window, "scroll_to_top", None)
+            if callable(scroll):
+                scroll()
 
     # ------------------------------------------------------------------
 
@@ -341,9 +394,10 @@ class DomainsScreen:
 
     def memory_remember_selected(self, _button=None) -> None:
         selected = self._selected()
-        domain = selected[0].strip() if selected else ""
+        typed = self.memory_domain_entry.get_text().strip()
+        domain = typed or (selected[0].strip() if selected else "")
         if not domain:
-            common.toast(self.app, _("Отметьте CF-домен в таблице"))
+            common.toast(self.app, _("Введите CF-домен или отметьте его в таблице «Ротация»"))
             return
         name = self.memory_name_entry.get_text().strip() or self._memory_current_name
 
@@ -351,6 +405,7 @@ class DomainsScreen:
             code, payload = result
             if code == api.EXIT_OK and payload.get("ok"):
                 common.toast(self.app, _("CF-домен запомнен; он будет перепроверен перед использованием"))
+                self.memory_domain_entry.set_text("")
                 self.refresh_memory()
             else:
                 common.message(self.app, str(payload.get("error") or _("Не удалось запомнить домен")))
