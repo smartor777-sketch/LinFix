@@ -28,6 +28,9 @@ class DomainsScreen:
         # Какой список показывать: сохранённый с GitHub или текущий
         # пользовательский (он же — реальная ротация TgWsProxy).
         self.source_combo = Gtk.ComboBoxText()
+        self.source_combo.set_hexpand(False)
+        self.source_combo.set_halign(Gtk.Align.START)
+        self.source_combo.set_size_request(300, -1)
         self.source_combo.append(SOURCE_GITHUB, _("Список с GitHub (неизменяемый)"))
         self.source_combo.append(SOURCE_USER, _("Пользовательский (ротация)"))
         self.source_combo.set_active_id(SOURCE_GITHUB)
@@ -71,6 +74,9 @@ class DomainsScreen:
         # заставляет label ужиматься по доступной ширине и переносить текст.
         self.rotation_label.set_max_width_chars(1)
         self.rotation_combo = Gtk.ComboBoxText()
+        self.rotation_combo.set_hexpand(False)
+        self.rotation_combo.set_halign(Gtk.Align.START)
+        self.rotation_combo.set_size_request(300, -1)
         self.rotation_combo.append(api.ROTATION_USER, _("Пользовательские домены"))
         self.rotation_combo.append(api.ROTATION_GITHUB, _("Домены с GitHub (авто)"))
         self.rotation_apply = common.button(_("Применить"), self.apply_rotation)
@@ -91,11 +97,22 @@ class DomainsScreen:
         self.memory_current_title = common.label(_("Текущий CF-домен для сохранения"), css_class="section-title")
         self.memory_current_domain_label = common.label(_("—"), wrap=True)
         self.memory_source_combo = Gtk.ComboBoxText()
+        self.memory_source_combo.set_hexpand(False)
+        self.memory_source_combo.set_halign(Gtk.Align.START)
+        self.memory_source_combo.set_size_request(320, -1)
         self.memory_source_combo.append(SOURCE_GITHUB, _("Источник CF-домена: список с GitHub"))
         self.memory_source_combo.append(SOURCE_USER, _("Источник CF-домена: пользовательский"))
         self.memory_source_combo.append(MEMORY_SOURCE_MANUAL, _("Источник CF-домена: ввести вручную"))
         self.memory_domain_combo = Gtk.ComboBoxText()
-        self.memory_domain_combo.set_hexpand(True)
+        self.memory_domain_combo.set_hexpand(False)
+        self.memory_domain_combo.set_halign(Gtk.Align.START)
+        self.memory_domain_combo.set_size_request(320, -1)
+        self.memory_domain_combo.set_valign(Gtk.Align.START)
+        try:
+            self.memory_domain_combo.set_popup_fixed_width(True)
+            self.memory_domain_combo.set_wrap_width(1)
+        except (AttributeError, TypeError):
+            pass
         self.memory_source_combo.set_active_id(SOURCE_GITHUB)
         self.memory_source_combo.connect("changed", self._on_memory_source_changed)
         self.memory_domain_combo.connect("changed", self._on_memory_domain_changed)
@@ -114,7 +131,14 @@ class DomainsScreen:
             _("Разные сети можно называть по-разному: Домашний, Мобильный, Кафе или любое своё имя."), wrap=True
         )
         self.memory_combo = Gtk.ComboBoxText()
-        self.memory_combo.set_hexpand(True)
+        self.memory_combo.set_hexpand(False)
+        self.memory_combo.set_halign(Gtk.Align.START)
+        self.memory_combo.set_size_request(360, -1)
+        try:
+            self.memory_combo.set_popup_fixed_width(True)
+            self.memory_combo.set_wrap_width(1)
+        except (AttributeError, TypeError):
+            pass
         self.memory_combo.set_tooltip_text(_("Сохранённые сети; выбор используется для переименования/удаления записи"))
         self.memory_combo.connect("changed", self._memory_selection_changed)
         self._memory_entries: list[dict[str, object]] = []

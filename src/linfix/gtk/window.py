@@ -118,6 +118,26 @@ switch slider {
     font-size: 17px;
 }
 
+/* Явный, не overlay-scrollbar для списка доменов в «Списки». */
+#hostlist-scroll {
+    border: 1px solid #b8bdc4;
+}
+#hostlist-scroll scrollbar {
+    min-width: 12px;
+    min-height: 12px;
+    background-color: #e8eaed;
+    border: 1px solid #b8bdc4;
+}
+#hostlist-scroll scrollbar slider {
+    background-color: #8b929c;
+    border-radius: 6px;
+    min-width: 10px;
+    min-height: 24px;
+}
+#hostlist-scroll scrollbar slider:hover {
+    background-color: #6f7782;
+}
+
 /* Подзаголовок внутри раздела: «Показать:», «Текущая», «Профили desync». */
 .section-title {
     font-weight: bold;
