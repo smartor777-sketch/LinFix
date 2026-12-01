@@ -118,6 +118,24 @@ switch slider {
     font-size: 17px;
 }
 
+/* Видимое поле ввода доменов для добавления в «Списки». */
+#domain-input-scroll,
+.domain-input-scroll {
+    border: 1px solid #9aa1ab;
+    border-radius: 4px;
+    background-color: #ffffff;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+    min-height: 72px;
+    min-width: 640px;
+}
+#domain-input-scroll textview,
+.domain-input-scroll textview,
+#domain-input-scroll text,
+.domain-input-scroll text {
+    background-color: #ffffff;
+    color: #111111;
+}
+
 /* Явный, не overlay-scrollbar для списка доменов в «Списки». */
 #hostlist-scroll {
     border: 1px solid #b8bdc4;
