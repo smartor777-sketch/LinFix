@@ -26,40 +26,17 @@ class DnsScreen:
         )
         common.pack(self.box, self.hint)
 
-        self.provider_combo = Gtk.ComboBoxText()
-        self.provider_combo.set_hexpand(False)
-        self.provider_combo.set_halign(Gtk.Align.START)
-        self.provider_combo.set_size_request(360, -1)
-        # Не давать popup'у считать natural width/height до первого scroll.
-        try:
-            self.provider_combo.set_popup_fixed_width(True)
-            self.provider_combo.set_wrap_width(1)
-        except (AttributeError, TypeError):
-            pass
-        self.provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS"))
-        for provider in dns.KNOWN_PROVIDERS:
-            self.provider_combo.append(provider.id, provider.name)
-        self.provider_combo.append(dns.CUSTOM_PROVIDER, _("Свой DNS-сервер (IPv4/IPv6)"))
-        self.provider_combo.set_active_id(dns.SYSTEM_PROVIDER)
-        self.provider_combo.connect("changed", lambda *_: self._update_custom_sensitivity())
-        common.pack(self.box, self.provider_combo)
+        # Two subsections switchable by buttons: Тестирование / Custom DNS routing.
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self.switcher = Gtk.StackSwitcher()
+        self.switcher.set_stack(self.stack)
+        common.pack(self.box, self.switcher)
 
-        self.provider_info = common.label("", wrap=True)
-        common.pack(self.box, self.provider_info)
+        self.testing_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.routing_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
 
-        self.custom_entry = common.entry()
-        self.custom_entry.set_placeholder_text(_("DNS-серверы IPv4/IPv6 через пробел/запятую/новую строку"))
-        self.custom_entry.set_hexpand(False)
-        self.custom_entry.set_halign(Gtk.Align.START)
-        self.custom_entry.set_size_request(420, -1)
-        common.pack(self.box, self.custom_entry)
-
-        self.scope_label = common.label(
-            _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
-            wrap=True,
-        )
-        common.pack(self.box, self.scope_label)
-
+        # ------------------------- Тестирование -------------------------
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
         self.test_button = common.button(_("Проверка DNS провайдера"), lambda _: self.test_zapret_only())
         common.pack(buttons, self.test_button)
@@ -71,7 +48,7 @@ class DnsScreen:
             self.max_combo.append(value, _("макс. {n}").format(n=value))
         self.max_combo.set_active_id("20")
         common.pack(buttons, self.max_combo)
-        common.pack(self.box, buttons)
+        common.pack(self.testing_box, buttons)
 
         # Prototype provider check on one explicit test target; not limited to Zapret.
         specific_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
@@ -91,14 +68,14 @@ class DnsScreen:
         common.pack(specific_row, self.test_domain_entry)
         common.pack(specific_row, self.protocol_combo)
         common.pack(specific_row, self.specific_test_button)
-        common.pack(self.box, specific_row)
+        common.pack(self.testing_box, specific_row)
 
         self.status = common.label("", wrap=True)
-        common.pack(self.box, self.status)
+        common.pack(self.testing_box, self.status)
 
         # Неинтуитивные детали: отдельные ❓-popovers, как Guard/QUIC-off.
         self.help_title = common.label(_("Пояснения"), css_class="section-title")
-        common.pack(self.box, self.help_title)
+        common.pack(self.testing_box, self.help_title)
         help_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
 
         checked_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -235,7 +212,120 @@ class DnsScreen:
         provider_list_row.pack_start(self.provider_list_info_button, False, False, 0)
         common.pack(help_box, provider_list_row)
 
-        common.pack(self.box, help_box)
+        common.pack(self.testing_box, help_box)
+
+        # --------------------- Custom DNS routing ---------------------
+        # NOTE (honest scope): this subsection is named "Custom DNS routing",
+        # but in this build NOTHING is applied.  Choosing custom DNS affects
+        # only LinFix's own checks (A1) + safe `mdig` dry-run (A2); it does
+        # NOT enable routing.  No nfqws2/mdig/systemd-resolved/NetworkManager/
+        # TgWsProxy/system-DNS changes; no silent system-DNS fallback;
+        # scope=zapret_only; apply_all=false; nfqws2_changed=false.
+        common.pack(
+            self.routing_box,
+            common.label(
+                _(
+                    "Custom DNS routing. Пока безопасный режим: ничего не применяется. "
+                    "Выбор custom DNS используется только для проверок LinFix и `mdig` dry-run; "
+                    "nfqws2, mdig, systemd-resolved, NetworkManager, системный DNS и TgWsProxy не меняются; "
+                    "apply_all=false; scope=zapret_only; no silent system-DNS fallback."
+                ),
+                wrap=True,
+                css_class="hint-italic",
+            ),
+        )
+
+        common.pack(self.routing_box, common.label(_("Включить DNS routing"), css_class="section-title"))
+        common.pack(
+            self.routing_box,
+            common.label(
+                _("Пока не реализовано/не применяется: включение routing не меняет nfqws2 и системный DNS. См. «Как работает кастомный DNS» ниже."),
+                wrap=True,
+            ),
+        )
+
+        self.provider_combo = Gtk.ComboBoxText()
+        self.provider_combo.set_hexpand(False)
+        self.provider_combo.set_halign(Gtk.Align.START)
+        self.provider_combo.set_size_request(360, -1)
+        try:
+            self.provider_combo.set_popup_fixed_width(True)
+            self.provider_combo.set_wrap_width(1)
+        except (AttributeError, TypeError):
+            pass
+        self.provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS"))
+        for provider in dns.KNOWN_PROVIDERS:
+            self.provider_combo.append(provider.id, provider.name)
+        self.provider_combo.append(dns.CUSTOM_PROVIDER, _("Свой DNS-сервер (IPv4/IPv6)"))
+        self.provider_combo.set_active_id(dns.SYSTEM_PROVIDER)
+        self.provider_combo.connect("changed", lambda *_: self._update_custom_sensitivity())
+        common.pack(self.routing_box, self.provider_combo)
+
+        self.provider_info = common.label("", wrap=True)
+        common.pack(self.routing_box, self.provider_info)
+
+        self.custom_entry = common.entry()
+        self.custom_entry.set_placeholder_text(_("DNS-серверы IPv4/IPv6 через пробел/запятую/новую строку"))
+        self.custom_entry.set_hexpand(False)
+        self.custom_entry.set_halign(Gtk.Align.START)
+        self.custom_entry.set_size_request(420, -1)
+        common.pack(self.routing_box, self.custom_entry)
+
+        self.scope_label = common.label(
+            _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
+            wrap=True,
+        )
+        common.pack(self.routing_box, self.scope_label)
+
+        # Bottom: Как работает кастомный DNS + ❓ popover (levels).
+        routing_help_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, margin_top=8)
+        routing_help_label = Gtk.Label(label=_("Как работает кастомный DNS"), halign=Gtk.Align.START)
+        self.routing_info_button = Gtk.Button(label="❓")
+        self.routing_info_button.set_tooltip_text(_("Как работает кастомный DNS"))
+        self.routing_info_popover = Gtk.Popover()
+        self.routing_info_popover.set_relative_to(self.routing_info_button)
+        routing_info_label = Gtk.Label()
+        routing_info_label.set_xalign(0.0)
+        routing_info_label.set_yalign(0.0)
+        routing_info_label.set_line_wrap(True)
+        routing_info_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        routing_info_label.set_width_chars(0)
+        routing_info_label.set_max_width_chars(72)
+        routing_info_label.set_hexpand(True)
+        routing_info_label.set_halign(Gtk.Align.FILL)
+        routing_info_label.set_selectable(False)
+        routing_info_label.set_can_focus(False)
+        routing_info_label.set_name("dns-routing-help-label")
+        routing_info_label.set_markup(_markdown_to_pango(self._dns_routing_text()))
+        routing_info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        routing_info_box.set_margin_start(12)
+        routing_info_box.set_margin_end(12)
+        routing_info_box.set_margin_top(12)
+        routing_info_box.set_margin_bottom(12)
+        routing_info_box.set_size_request(560, -1)
+        routing_info_box.pack_start(routing_info_label, True, True, 0)
+        routing_info_scrolled = Gtk.ScrolledWindow()
+        routing_info_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.ALWAYS)
+        routing_info_scrolled.set_shadow_type(Gtk.ShadowType.NONE)
+        routing_info_scrolled.set_overlay_scrolling(False)
+        routing_info_scrolled.set_name("dns-routing-help-scroll")
+        routing_info_scrolled.set_min_content_width(580)
+        routing_info_scrolled.set_max_content_width(680)
+        routing_info_scrolled.set_min_content_height(320)
+        routing_info_scrolled.set_max_content_height(420)
+        routing_info_scrolled.set_size_request(600, 360)
+        routing_info_scrolled.add(routing_info_box)
+        self.routing_info_popover.set_size_request(640, 420)
+        self.routing_info_popover.add(routing_info_scrolled)
+        routing_info_scrolled.show_all()
+        self.routing_info_button.connect("clicked", self._show_routing_info)
+        routing_help_row.pack_start(routing_help_label, False, False, 0)
+        routing_help_row.pack_start(self.routing_info_button, False, False, 0)
+        common.pack(self.routing_box, routing_help_row)
+
+        self.stack.add_titled(self.testing_box, "testing", _("Тестирование"))
+        self.stack.add_titled(self.routing_box, "routing", _("Custom DNS routing"))
+        common.pack(self.box, self.stack)
 
         self._update_custom_sensitivity()
         self.load()
@@ -371,6 +461,16 @@ class DnsScreen:
 
     def _show_provider_list_info(self, _button=None) -> None:
         self.provider_list_info_popover.popup()
+
+    def _dns_routing_text(self) -> str:
+        return dns.read_help_text("dns-routing.md") or _(
+            "DNS for favorite sites (e.g. Zapret list): per-domain custom DNS. "
+            "Global DNS in system: risky. Per-app DNS: not native; namespaces/proxy. "
+            "This build: safe; nothing applied; nfqws2/system DNS not changed; apply_all=false."
+        )
+
+    def _show_routing_info(self, _button=None) -> None:
+        self.routing_info_popover.popup()
 
     def test_specific_target(self) -> None:
         try:

@@ -1099,6 +1099,35 @@ class DnsInfoTests(unittest.TestCase):
         self.assertTrue(any(isinstance(c, Gtk.Label) and c.get_text() == "Проверка DNS провайдеров" and c.get_style_context().has_class("screen-title") for c in children))
         app.window.destroy()
 
+    def test_dns_two_subsections_and_routing_info(self) -> None:
+        from linfix.gtk.app import NetFixApp
+
+        app = NetFixApp()
+        app.do_activate()
+        screen = app.window.screens["dns"]
+        self.assertIsInstance(screen.stack, Gtk.Stack)
+        self.assertEqual(screen.stack.get_child_by_name("testing"), screen.testing_box)
+        self.assertEqual(screen.stack.get_child_by_name("routing"), screen.routing_box)
+        # switchable buttons
+        self.assertIsInstance(screen.switcher, Gtk.StackSwitcher)
+        self.assertEqual(screen.switcher.get_stack(), screen.stack)
+        # names
+        titles = {screen.stack.child_get_property(screen.testing_box, "title"), screen.stack.child_get_property(screen.routing_box, "title")}
+        self.assertEqual(titles, {"Тестирование", "Custom DNS routing"})
+        # bottom label + ❓ in routing subsection
+        self.assertEqual(screen.routing_info_button.get_label(), "❓")
+        routing_labels = [c for c in screen.routing_box.get_children() if isinstance(c, Gtk.Label)]
+        self.assertTrue(any("Как работает кастомный DNS" in (lbl.get_text() or "") for lbl in routing_labels) or
+                        any(screen.routing_info_button in row.get_children() for row in screen.routing_box.get_children() if isinstance(row, Gtk.Box)))
+        text = screen._dns_routing_text()
+        self.assertIn("DNS для избранных сайтов", text)
+        self.assertIn("Глобальный DNS", text)
+        self.assertIn("Per-app DNS", text)
+        self.assertIn("apply_all=false", text)
+        self.assertIn("nfqws2", text)
+        self.assertTrue(screen._dns_routing_text())
+        app.window.destroy()
+
 
 class MessageCopyTests(unittest.TestCase):
     def test_message_has_copy_button_and_copies_text(self) -> None:
