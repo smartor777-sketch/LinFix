@@ -357,3 +357,90 @@ OpenDNS (Cisco Umbrella) 2.8.67.222.222
 - proposal 3 top subtabs + known resolvers + manual input + test/summary;
 - P5 live recheck + fallback + no raw persistence;
 - system DNS change requires backup/rollback/root/helper/validation.
+
+## Уточнение `nfqws2 + mdig`: не только домены Zapret
+
+`nfqws2 + mdig` **не означает “только домены Zapret”** и `mdig` не означает “все приложения используют выбранный DNS”.
+
+### Что делает `mdig`
+
+- `mdig` резолвит **произвольный список валидных доменов**, не только `zapret-hosts.txt` / `zapret-hosts-user.txt`.
+- `mdig -f list.txt`, stdin, `@server`, `-4`, `-6`, `+tcp`, etc.
+- zapret2 сейчас использует `mdig` для `zapret-hosts*` → `zapret-ip*`, но это **конфигурация zapret**, не ограничение `mdig`.
+- custom DNS для `mdig` влияет только на **как `mdig` резолвит поданный список**, не на `nfqws2` filtering.
+- `dig @server` тоже поддерживает произвольные домены/A/AAAA/TXT/NS/SOA/CNAME/DNSSEC.
+- `dns.check_provider(test_domain=...)` уже проверяет concrete domain (`example.com`, `youtube`, `googlevideo`, etc.).
+- `dns.zapret_dns_preflight` текущий LinFix A1/Zapret-only является отдельным узким режимом, не ограничением `mdig`.
+
+### Что делает `nfqws2` отдельно
+
+- `nfqws2` смотрит **реальные сетевые пакеты/NFQUEUE**, L7, `--filter-*`, `--hostlist`, `--hostlist-auto`, `--hostlist-exclude`, profiles/order.
+- `--hostlist` ограничивает применение стратегии, **не** `mdig`, **не** system DNS, **не** DNS-resolution приложения.
+- Без hostlist restriction `nfqws2` может применяться к другому трафику в зависимости от профиля; конкретный LinFix config нужно проверять.
+- `nfqws2` может использовать hostlist по именам доменов даже без A/AAAA для совпадения.
+- `nfqws2` анализирует DNS-ответы/UDP53 и L7; `80-dns-intercept`, `wf-udp-in`, `wf-filter-lan`, `wf-filter-loopback`, stub `127.0.0.53`, `nfqws2` ordering нужно проверить.
+- `mdig` custom DNS не гарантирует, что `nfqws2` использует те же IP, что приложение.
+- `TgWsProxy` исключается только явной фильтрацией; `mdig` сам по себе не исключает TgWsProxy.
+
+### Список приложений — отдельный, более сложный слой
+
+**Нельзя подать “список приложений” в `mdig`.** Приложения не являются доменами. Нужно собирать домены per-app:
+
+- app configs;
+- `journalctl`, `strace`, `ss`, `tcpdump`, `nftables`, `nfqws2` logs;
+- `/proc`, `cgroup`, `systemd`, `uid/gid`;
+- `nsswitch`, `/etc/hosts`, `systemd-resolved`;
+- app может использовать DoH/DoT, built-in resolver, hardcoded IP, `mDNS`, `.local`, `localhost`, proxy;
+- app может использовать `resolvectl`, IP instead of hostname, dynamic CDN;
+- app-specific discovery не должна включать secrets/paths/IP output.
+
+`systemd-resolved` имеет per-link/per-interface/routing domains, **not native per-app DNS**. `resolvectl` не задаёт `app=Firefox`.
+
+Реальные per-app варианты:
+
+- отдельный **network namespace** per app + отдельный `systemd-resolved`/`dnsmasq` + mounted `resolv.conf`;
+- `unshare`, `bwrap`, `firejail`, private `/etc`;
+- per-app **DNS proxy**;
+- **`nftables` output by uid/gid/cgroup** + `TPROXY`/`REDIRECT` к local DNS proxy;
+- per-app `LD_PRELOAD`/wrapper `getaddrinfo`, **not robust**;
+- `nfqws2` per-app is not a native DNS assignment.
+
+### Порядок реализации
+
+1. **Custom DNS + arbitrary domain list**, safe first:
+   - `mdig -f`, stdin, `dig`, `dns.check_provider`, `A/AAAA`;
+   - no system changes;
+   - no silent system fallback;
+   - max `5/10/20`, no `all`;
+   - output `tested_domain`, `tested_dns_server`, `dns_protocol`, `timing_ms`, `ok`, `error`.
+2. **`mdig` custom DNS wrapper**:
+   - `mdig --dns-make-query` + custom `dig`/DoT/DoH + `mdig --dns-parse-query`;
+   - packaged wrapper; no arbitrary shell from config;
+   - custom `MDIG` usage only if service explicitly uses it;
+   - `nfqws2_changed=false` until separate apply.
+3. **Zapret-only `nfqws2` integration**:
+   - per-domain routing only Zapret-listed domains;
+   - `mdig` custom DNS for hostlist resolution;
+   - `systemd-resolved` per-domain routing / `nfqws2` compatibility;
+   - TgWsProxy/CF excluded;
+   - `nfqws2` smoke `nfqws2 + mdig`, not only `dig`;
+   - `80-dns-intercept`, UDP/TCP53, `nfqws2` `dns` extraction checks.
+4. **Safe `nfqws2` apply**:
+   - `nfqws2_changed=true` only after real apply;
+   - backup current `nfqws2`, `mdig`, `systemd-resolved`, NetworkManager state;
+   - dry-run; explicit confirmation; restart explicit; rollback on failure;
+   - `nfqws2`, `mdig`, `systemd-resolved`, NetworkManager service validation.
+5. **Risky `apply_all` / `system_all`** separate:
+   - change **system DNS**, not route all traffic through DNS;
+   - `nmcli`/`systemd-resolved`, IPv4+IPv6, `ignore-auto-dns`, VPN/captive portal, backup/rollback;
+   - default off; no silent system DNS.
+6. **Per-app DNS** separate big feature:
+   - app discovery + domain extraction + secret safe output;
+   - namespaces/unshare/proxy + `nftables` uid/gid/cgroup + `TPROXY`;
+   - per-app exclusions including TgWsProxy;
+   - backup/rollback + tests.
+7. **Optional protocol hardening**:
+   - `dns_protocol=plain|dot|doh`, `DNSSEC`, `bootstrap`, `tls_name`, endpoint validation;
+   - no silent downgrade/fallback;
+   - raw DNS wire/RFC8484 fallback if `dig` unavailable;
+   - P5 `dns_fingerprint` include effective `mdig`/`nfqws2` context.
