@@ -64,6 +64,55 @@ class DnsScreen:
         self.status = common.label("", wrap=True)
         common.pack(self.box, self.status)
 
+        # Неинтуитивные детали: отдельные ❓-popovers, как Guard/QUIC-off.
+        self.help_title = common.label(_("Пояснения"), css_class="section-title")
+        common.pack(self.box, self.help_title)
+        help_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+
+        checked_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        checked_label = Gtk.Label(label=_("1) Что проверяется"), halign=Gtk.Align.START)
+        self.checked_info_button = Gtk.Button(label="❓")
+        self.checked_info_button.set_tooltip_text(_("Что проверяется?"))
+        self.checked_info_popover = Gtk.Popover()
+        self.checked_info_popover.set_relative_to(self.checked_info_button)
+        checked_info_label = common.label(self._what_checked_text(), wrap=True)
+        checked_info_label.set_max_width_chars(80)
+        checked_info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        checked_info_box.set_margin_start(12)
+        checked_info_box.set_margin_end(12)
+        checked_info_box.set_margin_top(12)
+        checked_info_box.set_margin_bottom(12)
+        checked_info_box.pack_start(checked_info_label, False, False, 0)
+        self.checked_info_popover.add(checked_info_box)
+        checked_info_box.show_all()
+        self.checked_info_button.connect("clicked", self._show_checked_info)
+        checked_row.pack_start(checked_label, False, False, 0)
+        checked_row.pack_start(self.checked_info_button, False, False, 0)
+        common.pack(help_box, checked_row)
+
+        fail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        fail_label = Gtk.Label(label=_("2) Что значит FAIL в результате проверки"), halign=Gtk.Align.START)
+        self.fail_info_button = Gtk.Button(label="❓")
+        self.fail_info_button.set_tooltip_text(_("Что значит FAIL?"))
+        self.fail_info_popover = Gtk.Popover()
+        self.fail_info_popover.set_relative_to(self.fail_info_button)
+        fail_info_label = common.label(self._fail_text(), wrap=True)
+        fail_info_label.set_max_width_chars(80)
+        fail_info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        fail_info_box.set_margin_start(12)
+        fail_info_box.set_margin_end(12)
+        fail_info_box.set_margin_top(12)
+        fail_info_box.set_margin_bottom(12)
+        fail_info_box.pack_start(fail_info_label, False, False, 0)
+        self.fail_info_popover.add(fail_info_box)
+        fail_info_box.show_all()
+        self.fail_info_button.connect("clicked", self._show_fail_info)
+        fail_row.pack_start(fail_label, False, False, 0)
+        fail_row.pack_start(self.fail_info_button, False, False, 0)
+        common.pack(help_box, fail_row)
+
+        common.pack(self.box, help_box)
+
         self._update_custom_sensitivity()
         self.load()
 
@@ -134,6 +183,47 @@ class DnsScreen:
             pass
         common.toast(self.app, _("DNS-настройки сохранены"))
         self.status.set_text(_("Сохранено. Системный DNS не менялся."))
+
+    def _what_checked_text(self) -> str:
+        return _(
+            "Кнопка «Проверить только Zapret-список» вызывает api.zapret_dns_preflight.\n\n"
+            "Что проверяется:\n"
+            "• текущий Zapret hostlist target; максимум 20 доменов; timeout 5 с;\n"
+            "• DNS-резолвинг домена в хотя бы один валидный IPv4/IPv6 адрес;\n"
+            "• A + AAAA; current system DNS или выбранный custom DNS;\n"
+            "• custom DNS: `dig @server +short +time=5 +tries=1 +notcp hostname A/AAAA`; "
+            "сначала первый DNS-сервер, затем следующий; no silent system-DNS fallback; `dig` требуется;\n"
+            "• вывод сводки `Zapret-only DNS: ok/total`, `system_dns_changed=false`, `nfqws2_changed=false`, `tgwsproxy_changed=false`, первые 10 строк `OK/FAIL domain address…`.\n\n"
+            "НЕ проверяется:\n"
+            "• TLS/HTTP; `nfqws2`; Zapret-стратегия; TgWsProxy; Telegram end-to-end;\n"
+            "• не меняется system DNS, nfqws2, mdig, systemd-resolved, NetworkManager, TgWsProxy.\n\n"
+            "Фильтры: пустые домены, kws2/kws4, Telegram/CF-прокси, TgWsProxy CF-блок исключаются. "
+            "Реальный nfqws2 по-прежнему использует системный DNS; A1 не меняет nfqws2."
+        )
+
+    def _fail_text(self) -> str:
+        return _(
+            "`FAIL` для конкретного домена означает: не вернулся ни один валидный IPv4/IPv6 адрес (`A`/`AAAA`).\n\n"
+            "Это НЕ обязательно значит:\n"
+            "• сайт/Telegram заблокирован;\n"
+            "• TLS/H2/`nfqws2`/Zapret-стратегия сломаны;\n"
+            "• домен удалён.\n\n"
+            "Возможные причины:\n"
+            "• нет A/AAAA-записи;\n"
+            "• домен существует только как DNS namespace/селектор, например `_domainkey.youtube.com` (DKIM), но не является сайтом;\n"
+            "• `_domainkey` обычно не имеет A/AAAA; ключи DKIM лежат в `selector._domainkey.domain`;\n"
+            "• custom DNS не ответил/не доступен; `dig` отсутствует; custom DNS no-answer;\n"
+            "• system DNS/search domains/сеть недоступны.\n\n"
+            "Важно для nfqws2 hostlist: если hostlist применяется по именам доменов, само имя может быть полезным даже без A/AAAA. "
+            "`FAIL` относится только к DNS-preflight, не к end-to-end проверке. "
+            "Общий `ok=true` в API не значит, что каждый домен OK: смотрите `ok_count` из `total`."
+        )
+
+    def _show_checked_info(self, _button=None) -> None:
+        self.checked_info_popover.popup()
+
+    def _show_fail_info(self, _button=None) -> None:
+        self.fail_info_popover.popup()
 
     def test_zapret_only(self) -> None:
         self.test_button.set_sensitive(False)

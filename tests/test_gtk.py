@@ -1064,3 +1064,25 @@ class LayoutOverflowTests(unittest.TestCase):
         screen = app.window.screens["domains"]
         self.assertIsInstance(screen.buttons, Gtk.FlowBox)
         app.window.destroy()
+
+
+class DnsInfoTests(unittest.TestCase):
+    def test_dns_popover_explanations(self) -> None:
+        from linfix.gtk.app import NetFixApp
+
+        app = NetFixApp()
+        app.do_activate()
+        screen = app.window.screens["dns"]
+        self.assertIsInstance(screen.checked_info_button, Gtk.Button)
+        self.assertIsInstance(screen.fail_info_button, Gtk.Button)
+        self.assertEqual(screen.checked_info_button.get_label(), "❓")
+        self.assertEqual(screen.fail_info_button.get_label(), "❓")
+        checked = screen._what_checked_text()
+        fail = screen._fail_text()
+        self.assertIn("Что проверяется", checked)
+        self.assertIn("A + AAAA", checked)
+        self.assertIn("НЕ обязательно значит", fail)
+        self.assertIn("_domainkey.youtube.com", fail)
+        self.assertIn("nfqws2", fail)
+        self.assertIn("system_dns_changed=false", checked)
+        app.window.destroy()
