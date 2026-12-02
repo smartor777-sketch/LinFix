@@ -120,5 +120,91 @@ class DnsTests(unittest.TestCase):
             dns.check_provider("custom", protocol="doh", test_domain="example.com", custom_servers=["1.1.1.1"])
 
 
+class MdigCustomResolveTests(unittest.TestCase):
+    def test_clean_domain_rules(self) -> None:
+        self.assertEqual(dns._clean_domain(" Example.COM. "), "example.com")
+        for bad in ("", "*", "*.example.com", "1.1.1.1", "no space", "nodot"):
+            with self.assertRaises(ValueError, msg=bad):
+                dns._clean_domain(bad)
+
+    def test_requires_ip_server_no_system_fallback(self) -> None:
+        result = dns.mdig_custom_resolve(["example.com"], server="dns.example.com")
+        self.assertFalse(result["ok"])
+        self.assertIn("IP", result["error"])
+        self.assertFalse(result["system_dns_changed"])
+        self.assertFalse(result["nfqws2_changed"])
+        self.assertFalse(result["raw_dns_saved"])
+
+    def test_resolution_aggregation_with_mocked_channel(self) -> None:
+        from unittest import mock
+
+        def fake_make(mdig, domain, family, timeout):
+            return b"query-" + domain.encode() + b"-" + family.encode()
+
+        def fake_send(query, server, *, timeout, tcp, port=53):
+            return query
+
+        def fake_parse(mdig, answer, timeout):
+            # family 4 → IPv4, family 6 → IPv6
+            if answer.endswith(b"-4"):
+                return ["93.184.216.34"]
+            if answer.endswith(b"-6"):
+                return ["2606:2800:220:1:248:1893:25c8:1946"]
+            return []
+
+        with mock.patch.object(dns, "find_mdig", return_value="/opt/zapret2/mdig/mdig"), \
+                mock.patch.object(dns, "_mdig_make_query", side_effect=fake_make), \
+                mock.patch.object(dns, "_send_plain_dns", side_effect=fake_send), \
+                mock.patch.object(dns, "_mdig_parse_query", side_effect=fake_parse):
+            result = dns.mdig_custom_resolve(
+                ["example.com", "EXAMPLE.com.", "bad domain", "*.wild.com", "1.2.3.4"],
+                server="1.1.1.1",
+            )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(result["domains_total"], 1)
+        self.assertEqual(result["results"][0]["domain"], "example.com")
+        self.assertEqual(result["ipv4"], ["93.184.216.34"])
+        self.assertEqual(result["ipv6"], ["2606:2800:220:1:248:1893:25c8:1946"])
+        self.assertEqual(result["ipset_preview"], ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"])
+        self.assertTrue(result["skipped"])  # invalid/wildcard/IP inputs reported
+        self.assertFalse(result["system_dns_changed"])
+        self.assertFalse(result["nfqws2_changed"])
+        self.assertFalse(result["mdig_changed"])
+        self.assertFalse(result["tgwsproxy_changed"])
+        self.assertFalse(result["apply_all"])
+        self.assertEqual(result["scope"], "zapret_only")
+        self.assertNotIn(b"query-", repr(result).encode())  # no raw DNS leakage
+
+    def test_max_domains_cap(self) -> None:
+        from unittest import mock
+
+        domains = [f"h{i}.example.com" for i in range(30)]
+        with mock.patch.object(dns, "find_mdig", return_value="/x/mdig"), \
+                mock.patch.object(dns, "_mdig_make_query", return_value=b"q"), \
+                mock.patch.object(dns, "_send_plain_dns", return_value=b"a"), \
+                mock.patch.object(dns, "_mdig_parse_query", return_value=["1.1.1.1"]):
+            result = dns.mdig_custom_resolve(domains, server="9.9.9.9", max_domains=5)
+        self.assertEqual(result["domains_total"], 5)
+        self.assertTrue(any("лимит" in s["reason"] for s in result["skipped"]))
+
+    def test_no_mdig_structured_failure(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(dns, "find_mdig", return_value=None):
+            result = dns.mdig_custom_resolve(["example.com"], server="1.1.1.1")
+        self.assertFalse(result["ok"])
+        self.assertIn("mdig", result["error"])
+        self.assertFalse(result["nfqws2_changed"])
+
+    @unittest.skipUnless(dns.find_mdig(), "mdig not installed")
+    def test_mdig_binary_make_query_format(self) -> None:
+        mdig = dns.find_mdig()
+        self.assertIsNotNone(mdig)
+        query = dns._mdig_make_query(mdig, "example.com", "4", 5.0)
+        self.assertGreater(len(query), 12)  # DNS header + question
+        self.assertEqual(query[12:], b"\x07example\x03com\x00\x00\x01\x00\x01")
+
+
 if __name__ == "__main__":
     unittest.main()

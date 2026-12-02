@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import shutil
 import tarfile
 import tempfile
@@ -1177,6 +1178,104 @@ def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) 
         "results": results,
         "hostlist": path,
     }
+
+
+def mdig_dns_dry_run(
+    cfg: Config,
+    *,
+    domains: list[str] | None = None,
+    limit: int = 20,
+    timeout: float = 5.0,
+) -> tuple[int, dict[str, object]]:
+    """A2 safe slice: `mdig` custom-DNS dry-run; NOTHING is applied.
+
+    Zapret-only + custom DNS (`mode=custom`).  Default domain source is the
+    Zapret hostlist (kws2/kws4, TgWsProxy-CF and telegram entries excluded);
+    an explicit `domains` list is also accepted.  No silent system-DNS
+    fallback; no `nfqws2`/`mdig`/system change; no raw DNS persisted.
+    """
+
+    if limit not in {5, 10, 20}:
+        return EXIT_ERROR, {"ok": False, "error": "limit должен быть 5, 10 или 20"}
+
+    dns_cfg = getattr(cfg, "dns", None) or config.DnsConfig()
+    if dns_cfg.mode != "custom":
+        return EXIT_ERROR, {
+            "ok": False,
+            "error": "A2 mdig dry-run требует custom DNS (`dns.mode=custom`); system DNS не используется",
+            "dry_run": True,
+            "nfqws2_changed": False,
+        }
+
+    selected_provider = dns.provider_by_id(dns_cfg.provider)
+    tcp = bool(selected_provider.plain_tcp) if selected_provider is not None else False
+
+    try:
+        servers = dns.effective_servers(dns_cfg)
+    except ValueError as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc), "dry_run": True, "nfqws2_changed": False}
+
+    # Raw mdig channel needs an explicit IP server; never resolve names via system DNS.
+    ip_servers: list[str] = []
+    for candidate in servers:
+        try:
+            ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        if candidate not in ip_servers:
+            ip_servers.append(candidate)
+    if not ip_servers:
+        return EXIT_ERROR, {
+            "ok": False,
+            "error": "нужен IP DNS-сервер для raw mdig-канала; тихий fallback на system DNS запрещён",
+            "dry_run": True,
+            "nfqws2_changed": False,
+        }
+
+    if domains is not None:
+        domain_list = list(domains)
+    else:
+        path = hostlist_path(cfg)
+        if not path:
+            return EXIT_NOT_INSTALLED, {"ok": False, "error": "hostlist не определён", "dry_run": True}
+        try:
+            entries = hostlist.read_entries(Path(path))
+        except OSError as exc:
+            return EXIT_ERROR, {"ok": False, "error": str(exc), "dry_run": True}
+        excluded_suffixes = (
+            "telegram.org", "telegram.me", "t.me", "tg.", "telegram-cdn", "cdn-telegram",
+        )
+        domain_list = []
+        for entry in entries:
+            domain = entry.domain.strip().lower().rstrip(".")
+            if not domain or domain.startswith(("kws2.", "kws4.")):
+                continue
+            if any(domain == s or domain.endswith("." + s) or domain.startswith(s) for s in excluded_suffixes):
+                continue
+            if entry.source == "cf":  # Zapret-only scope excludes TgWsProxy CF domains.
+                continue
+            if domain not in domain_list:
+                domain_list.append(domain)
+
+    try:
+        payload = dns.mdig_custom_resolve(
+            domain_list[:limit],
+            server=ip_servers[0],
+            timeout=timeout,
+            tcp=tcp,
+            max_domains=limit,
+        )
+    except Exception as exc:  # noqa: BLE001 — dry-run must not break caller
+        return EXIT_ERROR, {"ok": False, "error": str(exc)[:300], "dry_run": True, "nfqws2_changed": False}
+
+    payload["dns_mode"] = dns_cfg.mode
+    payload["dns_provider"] = dns_cfg.provider
+    payload["effective_servers"] = servers
+    payload["tested_dns_server"] = ip_servers[0]
+    payload["apply_all"] = False
+    payload["scope"] = "zapret_only"
+    payload["dry_run"] = True
+    return EXIT_OK, payload
 
 
 def add_to_hostlist(

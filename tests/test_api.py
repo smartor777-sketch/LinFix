@@ -255,6 +255,46 @@ class EnableAutostartTests(unittest.TestCase):
         self.assertFalse(payload["started"]["zapret2"])
 
 
+class MdigDnsDryRunTests(unittest.TestCase):
+    def _cfg(self, **dns_kwargs):
+        base = dict(mode="custom", provider="cloudflare", custom_servers=(), scope="zapret_only", apply_all=False)
+        base.update(dns_kwargs)
+        return SimpleNamespace(dns=SimpleNamespace(**base))
+
+    def test_requires_custom_mode(self) -> None:
+        code, payload = api.mdig_dns_dry_run(self._cfg(mode="system"), domains=["example.com"])
+        self.assertNotEqual(code, api.EXIT_OK)
+        self.assertTrue(payload["dry_run"])
+        self.assertIn("custom", payload["error"])
+
+    def test_limit_validation(self) -> None:
+        code, payload = api.mdig_dns_dry_run(self._cfg(), domains=["example.com"], limit=7)
+        self.assertNotEqual(code, api.EXIT_OK)
+        self.assertIn("limit", payload["error"])
+
+    def test_arbitrary_domain_list_dry_run_no_system_changes(self) -> None:
+        with patch.object(api.dns, "mdig_custom_resolve", return_value={
+            "ok": True, "dry_run": True, "results": [], "ipv4": ["1.1.1.1"], "ipv6": [],
+            "ipset_preview": ["1.1.1.1"], "system_dns_changed": False, "nfqws2_changed": False,
+            "mdig_changed": False, "tgwsproxy_changed": False, "raw_dns_saved": False,
+        }) as mocked:
+            code, payload = api.mdig_dns_dry_run(
+                self._cfg(), domains=["example.com", "foo.example"], limit=5, timeout=3.0
+            )
+        self.assertEqual(code, api.EXIT_OK)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["dry_run"])
+        self.assertFalse(payload["nfqws2_changed"])
+        self.assertFalse(payload["system_dns_changed"])
+        self.assertFalse(payload["apply_all"])
+        self.assertEqual(payload["scope"], "zapret_only")
+        # first cloudflare IPv4 used as explicit raw-DNS server; no system DNS
+        self.assertEqual(payload["tested_dns_server"], "1.1.1.1")
+        called_domains = mocked.call_args.args[0]
+        self.assertEqual(called_domains, ["example.com", "foo.example"])
+        self.assertEqual(mocked.call_args.kwargs["server"], "1.1.1.1")
+
+
 if __name__ == "__main__":
     unittest.main()
 

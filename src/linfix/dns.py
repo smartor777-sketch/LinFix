@@ -8,8 +8,10 @@ systemd-resolved, nfqws2, mdig, or TgWsProxy.
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import socket
+import subprocess
 import time
 from urllib.parse import urlsplit
 from dataclasses import dataclass
@@ -448,6 +450,267 @@ def check_provider(
         "system_dns_changed": False,
         "nfqws2_changed": False,
         "tgwsproxy_changed": False,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Phase A2 (safe first slice): custom-DNS resolution through zapret2's `mdig`.
+#
+# This uses the officially documented zapret2 mechanism:
+#     mdig --dns-make-query=domain | <arbitrary channel> | mdig --dns-parse-query
+# The "arbitrary channel" here is a pure-Python raw plain-DNS relay to a chosen
+# IP server (port 53).  NOTHING is modified: no system DNS, no systemd-resolved,
+# no NetworkManager, no `nfqws2`, no `mdig` binary, no ipset/hostlist file, no
+# TgWsProxy.  No silent system-DNS fallback.  No raw DNS packet is persisted or
+# returned; only parsed IP addresses and explicit evidence are returned.  This
+# slice is always `dry_run`; applying to `nfqws2` is a later, separate step.
+# ---------------------------------------------------------------------------
+
+MDIG_DNS_FAMILIES = ("4", "6")
+MDIG_MAX_DOMAINS = 20
+
+# Real zapret2 locations (LinFix already installs/uses zapret2 here).
+_MDIG_CANDIDATES = (
+    "/opt/zapret2/mdig/mdig",
+    "/opt/zapret/mdig/mdig",
+)
+
+
+def find_mdig(mdig_path: str | None = None) -> str | None:
+    """Locate zapret2 `mdig`; no system modification."""
+
+    if mdig_path:
+        candidate = Path(mdig_path)
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+        return None
+    # Prefer zapret2's own `mdig` (supports --dns-make-query/--dns-parse-query);
+    # a system `mdig` (e.g. BIND) on PATH does NOT.  Real zapret2 uses
+    # `/opt/zapret2/mdig/mdig`, which is what LinFix installs.
+    for candidate in _MDIG_CANDIDATES:
+        if Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    found = util.which("mdig")
+    if found:
+        return found
+    return None
+
+
+def _clean_domain(domain: str) -> str:
+    value = domain.strip().lower().rstrip(".")
+    if not value:
+        raise ValueError("пустой домен")
+    if value.startswith("*.") or value == "*":
+        raise ValueError(f"wildcard-домен не поддерживается для mdig resolution: {domain!r}")
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        pass
+    else:
+        raise ValueError(f"нужен домен, не IP-адрес: {domain!r}")
+    if not _is_dns_name(value):
+        raise ValueError(f"некорректный домен: {domain!r}")
+    return value
+
+
+def _recvn(sock: socket.socket, count: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = count
+    while remaining > 0:
+        chunk = sock.recv(remaining)
+        if not chunk:
+            raise OSError("DNS-сервер закрыл соединение раньше времени")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _send_plain_dns(
+    query: bytes, server_ip: str, *, timeout: float, tcp: bool, port: int = 53
+) -> bytes:
+    """Send a raw DNS query to an explicit IP server; return raw answer bytes.
+
+    No system resolver is consulted; `server_ip` must already be an IP address.
+    The raw packet is held only in memory and never persisted or returned.
+    """
+
+    addr = ipaddress.ip_address(server_ip)  # validated by caller; no name lookup
+    family = socket.AF_INET6 if addr.version == 6 else socket.AF_INET
+    if tcp:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect((server_ip, port))
+            sock.sendall(len(query).to_bytes(2, "big") + query)
+            length = int.from_bytes(_recvn(sock, 2), "big")
+            return _recvn(sock, length)
+    with socket.socket(family, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(timeout)
+        sock.sendto(query, (server_ip, port))
+        data, _ = sock.recvfrom(4096)
+    # Truncated UDP answer (TC flag) → retry once over TCP.  No system fallback.
+    if len(data) >= 4 and (data[3] & 0x02):
+        return _send_plain_dns(query, server_ip, timeout=timeout, tcp=True, port=port)
+    return data
+
+
+def _mdig_make_query(mdig: str, domain: str, family: str, timeout: float) -> bytes:
+    completed = subprocess.run(
+        [mdig, f"--dns-make-query={domain}", f"--family={family}"],
+        capture_output=True,
+        check=False,
+        timeout=timeout + 1,
+    )
+    if completed.returncode != 0 or not completed.stdout:
+        raise RuntimeError(
+            f"mdig --dns-make-query не создал запрос для {domain!r} "
+            f"(rc={completed.returncode})"
+        )
+    return completed.stdout
+
+
+def _mdig_parse_query(mdig: str, answer: bytes, timeout: float) -> list[str]:
+    completed = subprocess.run(
+        [mdig, "--dns-parse-query"],
+        input=answer,
+        capture_output=True,
+        check=False,
+        timeout=timeout + 1,
+    )
+    if completed.returncode != 0:
+        return []
+    return _extract_addresses(completed.stdout.decode("utf-8", "replace"))
+
+
+def mdig_custom_resolve(
+    domains: list[str] | tuple[str, ...],
+    *,
+    server: str,
+    mdig_path: str | None = None,
+    timeout: float = 5.0,
+    tcp: bool = False,
+    max_domains: int = MDIG_MAX_DOMAINS,
+) -> dict[str, object]:
+    """Resolve an arbitrary domain list through a chosen plain-DNS IP server.
+
+    Official zapret2 `mdig --dns-make-query` + `mdig --dns-parse-query`, with a
+    pure-Python raw-DNS relay instead of `dig`/system DNS.  ALWAYS dry-run:
+    nothing is applied.  No silent system-DNS fallback.  No raw DNS is saved.
+    """
+
+    mdig = find_mdig(mdig_path)
+    if mdig is None:
+        return {
+            "ok": False,
+            "error": "mdig не найден (zapret2 `/opt/zapret2/mdig/mdig`)",
+            "dry_run": True,
+            "system_dns_changed": False,
+            "nfqws2_changed": False,
+            "mdig_changed": False,
+            "tgwsproxy_changed": False,
+            "raw_dns_saved": False,
+            "apply_all": False,
+            "scope": "zapret_only",
+        }
+
+    server = server.strip()
+    try:
+        server_ip = ipaddress.ip_address(server)
+    except ValueError:
+        return {
+            "ok": False,
+            "error": (
+                f"raw mdig-канал требует IP DNS-сервера, не имя: {server!r}; "
+                "тихий fallback на system DNS запрещён"
+            ),
+            "dry_run": True,
+            "system_dns_changed": False,
+            "nfqws2_changed": False,
+            "mdig_changed": False,
+            "tgwsproxy_changed": False,
+            "raw_dns_saved": False,
+            "apply_all": False,
+            "scope": "zapret_only",
+        }
+    server_str = str(server_ip)
+
+    if max_domains < 1:
+        max_domains = 1
+    max_domains = min(max_domains, MDIG_MAX_DOMAINS)
+
+    cleaned: list[str] = []
+    skipped: list[dict[str, str]] = []
+    for raw in domains:
+        try:
+            domain = _clean_domain(str(raw))
+        except ValueError as exc:
+            skipped.append({"input": str(raw), "reason": str(exc)})
+            continue
+        if domain in cleaned:
+            continue
+        if len(cleaned) >= max_domains:
+            skipped.append({"input": domain, "reason": f"лимит {max_domains} доменов"})
+            continue
+        cleaned.append(domain)
+
+    results: list[dict[str, object]] = []
+    ipv4: list[str] = []
+    ipv6: list[str] = []
+    for domain in cleaned:
+        addresses: list[str] = []
+        error = ""
+        for family in MDIG_DNS_FAMILIES:
+            try:
+                query = _mdig_make_query(mdig, domain, family, timeout)
+                answer = _send_plain_dns(
+                    query, server_str, timeout=timeout, tcp=tcp
+                )
+                found = _mdig_parse_query(mdig, answer, timeout)
+            except Exception as exc:  # noqa: BLE001 — per-domain structured failure
+                error = str(exc)[:300]
+                continue
+            for addr in found:
+                if addr not in addresses:
+                    addresses.append(addr)
+                parsed = ipaddress.ip_address(addr)
+                bucket = ipv6 if parsed.version == 6 else ipv4
+                if addr not in bucket:
+                    bucket.append(addr)
+        results.append(
+            {
+                "domain": domain,
+                "ok": bool(addresses),
+                "addresses": addresses,
+                "error": error,
+            }
+        )
+
+    ipset_preview = sorted(set(ipv4)) + sorted(set(ipv6))
+    return {
+        "ok": all(item["ok"] for item in results) if results else False,
+        "dry_run": True,
+        "dns_protocol": "plain",
+        "dns_server": server_str,
+        "dns_port": 53,
+        "tcp": tcp,
+        "mdig": mdig,
+        "domains_total": len(cleaned),
+        "results": results,
+        "skipped": skipped,
+        "ipv4": sorted(set(ipv4)),
+        "ipv6": sorted(set(ipv6)),
+        "ipset_preview": ipset_preview,
+        # Nothing is applied in this safe slice:
+        "system_dns_changed": False,
+        "nfqws2_changed": False,
+        "mdig_changed": False,
+        "tgwsproxy_changed": False,
+        "raw_dns_saved": False,
+        "apply_all": False,
+        "scope": "zapret_only",
+        "note": (
+            "A2 safe slice: resolution only; nfqws2/mdig/system DNS untouched; "
+            "no raw DNS persisted. Applying to nfqws2 is a separate later step."
+        ),
     }
 
 
