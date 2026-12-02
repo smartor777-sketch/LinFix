@@ -179,6 +179,23 @@ switch slider {
     font-weight: bold;
 }
 
+/* DNS protocol help: no selection blue/background, no horizontal scroll. */
+#dns-protocol-help-scroll {
+    background-image: none;
+    background-color: transparent;
+    border: none;
+}
+#dns-protocol-help-label {
+    background-image: none;
+    background-color: transparent;
+    color: @theme_text_color;
+}
+#dns-protocol-help-label:selected,
+#dns-protocol-help-label selection {
+    background-color: transparent;
+    color: @theme_text_color;
+}
+
 /* Кнопка сохранения настроек: компактная, по центру, заметная. */
 .save-button {
     background-image: none;
