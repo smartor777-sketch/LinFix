@@ -60,10 +60,11 @@ class AppTests(unittest.TestCase):
         app.do_activate()
         self.assertIsNotNone(app.window)
         self.assertIsNotNone(app.tray)
-        self.assertEqual(app.window.notebook.get_n_pages(), 9)
+        self.assertEqual(app.window.notebook.get_n_pages(), 10)
         self.assertEqual(
             sorted(app.window.screens),
             [
+                "dns",
                 "doctor",
                 "domains",
                 "help",
@@ -148,6 +149,7 @@ class AppTests(unittest.TestCase):
                 "Диагностика",
                 "TgWsProxy",
                 "Zapret",
+                "DNS",
                 "Сайты",
                 "Настройки",
                 "Логи",

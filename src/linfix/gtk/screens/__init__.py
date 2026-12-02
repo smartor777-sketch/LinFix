@@ -1,3 +1,4 @@
+from .dns import DnsScreen
 from .doctor import DoctorScreen
 from .domains import DomainsScreen
 from .help import HelpScreen
@@ -13,6 +14,7 @@ __all__ = [
     "SetupScreen",
     "DomainsScreen",
     "DoctorScreen",
+    "DnsScreen",
     "SettingsScreen",
     "LogsScreen",
     "HostlistScreen",

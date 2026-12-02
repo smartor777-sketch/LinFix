@@ -1,0 +1,222 @@
+"""Safe custom DNS providers for LinFix-only checks.
+
+A1 scope: custom DNS can be used by LinFix's own checks for domains from the
+Zapret hostlist.  This module never changes /etc/resolv.conf, NetworkManager,
+systemd-resolved, nfqws2, mdig, or TgWsProxy.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+import socket
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import util
+from .config import DnsConfig
+
+DNS_MODES = ("system", "custom")
+DNS_SCOPES = ("zapret_only",)
+
+SYSTEM_PROVIDER = "system"
+CUSTOM_PROVIDER = "custom"
+
+
+@dataclass(frozen=True)
+class DnsProvider:
+    id: str
+    name: str
+    ipv4: tuple[str, ...]
+    ipv6: tuple[str, ...] = ()
+    dot: str = ""
+    doh: str = ""
+    notes: str = ""
+    registration: str = "Публичный resolver; проверить текущие official docs/доступность; без регистрации не гарантировано."
+
+
+KNOWN_PROVIDERS: tuple[DnsProvider, ...] = (
+    DnsProvider(
+        id="cloudflare",
+        name="Cloudflare 1.1.1.1",
+        ipv4=("1.1.1.1", "1.0.0.1"),
+        ipv6=("2606:4700:4700::1111", "2606:4700:4700::1001"),
+        dot="cloudflare-dns.com",
+        doh="https://cloudflare-dns.com/dns-query",
+        notes="one.one.one.one; фильтрованные variants отдельно; privacy policy проверять.",
+        registration="Публичный, обычно без регистрации; проверить текущие docs.",
+    ),
+    DnsProvider(
+        id="google",
+        name="Google Public DNS 8.8.8.8",
+        ipv4=("8.8.8.8", "8.8.4.4"),
+        ipv6=("2001:4860:4860::8888", "2001:4860:4860::8844"),
+        dot="dns.google",
+        doh="https://dns.google/dns-query",
+        notes="DNSSEC support проверять; не подтверждает доступность сайтов.",
+        registration="Публичный, обычно без регистрации; проверить текущие docs.",
+    ),
+    DnsProvider(
+        id="quad9",
+        name="Quad9 9.9.9.9",
+        ipv4=("9.9.9.9", "149.112.112.112"),
+        ipv6=("2620:fe::fe", "2620:fe::9"),
+        dot="dns.quad9.net",
+        doh="https://dns.quad9.net/dns-query",
+        notes="Secured blocking mode; no-blocking variants отдельно.",
+    ),
+    DnsProvider(
+        id="adguard",
+        name="AdGuard DNS 94.140.14.14",
+        ipv4=("94.140.14.14", "94.140.15.15"),
+        ipv6=("2a10:50c0::ad1:ff", "2a10:50c0::ad2:ff"),
+        dot="dns.adguard-dns.com",
+        doh="https://dns.adguard-dns.com/dns-query",
+        notes="Default filtering; non-filtering/family variants отдельно; exact endpoint проверять.",
+    ),
+    DnsProvider(
+        id="opendns",
+        name="OpenDNS / Cisco Umbrella",
+        ipv4=("208.67.222.222", "208.67.220.220"),
+        ipv6=(),
+        dot="dns.opendns.com",
+        doh="https://doh.opendns.com/dns-query",
+        notes="Basic обычно без регистрации; customization/Umbrella могут требовать аккаунт.",
+        registration="Basic обычно без регистрации; customization/Umbrella могут требовать аккаунт; проверить.",
+    ),
+    DnsProvider(
+        id="yandex",
+        name="Yandex DNS 77.88.8.8",
+        ipv4=("77.88.8.8", "77.88.8.1"),
+        ipv6=("2a02:6b8::feed:0ff", "2a02:6b8:0:1::feed:0ff"),
+        dot="",
+        doh="",
+        notes="Basic; safe/family variants отдельно; региональная доступность проверять.",
+    ),
+)
+
+PROVIDER_BY_ID = {provider.id: provider for provider in KNOWN_PROVIDERS}
+
+
+def provider_by_id(provider_id: str) -> DnsProvider | None:
+    return PROVIDER_BY_ID.get(provider_id)
+
+
+def parse_servers(raw: str | list[str] | tuple[str, ...]) -> list[str]:
+    """Parse user DNS servers; accepts spaces, commas, semicolons and newlines."""
+
+    if isinstance(raw, str):
+        tokens = [token for token in re.split(r"[\s,;]+", raw.strip()) if token]
+    else:
+        tokens = [str(item).strip() for item in raw if str(item).strip()]
+    result: list[str] = []
+    for token in tokens:
+        if not is_dns_server(token):
+            raise ValueError(f"некорректный DNS-сервер: {token}")
+        if token not in result:
+            result.append(token)
+    return result
+
+
+def is_dns_server(value: str) -> bool:
+    value = value.strip()
+    if not value:
+        return False
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def effective_servers(cfg_dns: DnsConfig) -> list[str]:
+    """Return effective DNS servers for LinFix-only checks."""
+
+    if cfg_dns.mode != "custom":
+        return []
+    provider = provider_by_id(cfg_dns.provider)
+    if provider is not None and provider.id != CUSTOM_PROVIDER:
+        return [*provider.ipv4, *provider.ipv6]
+    return parse_servers(list(cfg_dns.custom_servers))
+
+
+def resolve_hostname(hostname: str, server: str, *, timeout: float = 5.0) -> list[str]:
+    """Resolve hostname through a specific plain-DNS server.
+
+    Uses `dig` when available.  No shell=True; no system DNS modifications.
+    Returns validated IP strings.  Falls back to system resolver only if `dig`
+    is unavailable, not to hide an explicit custom-DNS failure.
+    """
+
+    hostname = hostname.strip().lower().rstrip(".")
+    if not hostname:
+        return []
+    try:
+        ipaddress.ip_address(hostname)
+        return [hostname]
+    except ValueError:
+        pass
+    if not is_dns_server(server):
+        raise ValueError(f"некорректный DNS-сервер: {server}")
+
+    dig = util.which("dig")
+    if dig is not None:
+        outputs: list[str] = []
+        for record in ("A", "AAAA"):
+            completed = util.run(
+                [
+                    dig,
+                    f"@{server}",
+                    "+short",
+                    f"+time={max(1, int(timeout))}",
+                    "+tries=1",
+                    "+notcp",
+                    hostname,
+                    record,
+                ],
+                check=False,
+                timeout=timeout + 1,
+            )
+            if completed.returncode == 0:
+                outputs.extend((completed.stdout or "").splitlines())
+        addresses = _extract_addresses("\n".join(outputs))
+        return addresses
+
+    # No `dig`: cannot honestly use custom plain DNS; caller can report failure.
+    return []
+
+
+def system_resolve_hostname(hostname: str) -> list[str]:
+    try:
+        infos = socket.getaddrinfo(hostname, 443, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return []
+    return _extract_addresses("\n".join(str(info[4][0]) for info in infos))
+
+
+def _extract_addresses(text: str) -> list[str]:
+    result: list[str] = []
+    for token in re.split(r"[\s,]+", text.strip()):
+        token = token.strip().strip(".")
+        if not token:
+            continue
+        try:
+            addr = ipaddress.ip_address(token)
+        except ValueError:
+            continue
+        value = str(addr)
+        if value not in result:
+            result.append(value)
+    return result
+
+
+def set_dns_setting(text: str, key: str, value: str) -> str:
+    """Set a [dns] key using LinFix's TOML section helper."""
+
+    from .config import _set_section_key
+
+    return _set_section_key(text, "dns", key, value)
+
+
+def default_state_dir() -> Path:
+    return Path("/var/lib/linfix")

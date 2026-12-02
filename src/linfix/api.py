@@ -17,9 +17,11 @@ from . import (
     blockcheck,
     cfdomains,
     cfmemory,
+    dns,
     doctor,
     guard,
     helper,
+    hostlist,
     state,
     tgws,
     updates,
@@ -28,6 +30,7 @@ from . import (
     youtube,
     zapret,
 )
+from . import config
 from .config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 
 # Exit codes, идентичные cli (SPEC 6).
@@ -431,6 +434,36 @@ def set_tgws_watchdog(enabled: bool) -> tuple[int, dict[str, object]]:
         )
     except util.NetfixError as exc:
         return EXIT_NO_RIGHTS, {"ok": False, "error": str(exc)}
+
+
+def set_dns_config(changes: dict[str, object]) -> tuple[int, dict[str, object]]:
+    """Save [dns] A1 settings through privileged helper with backup/rollback."""
+
+    problems: list[str] = []
+    for key, value in changes.items():
+        if key not in {"mode", "provider", "custom_servers", "scope", "apply_all"}:
+            problems.append(f"неизвестный ключ DNS {key}")
+            continue
+        if isinstance(value, list):
+            rendered = " ".join(str(item) for item in value)
+        elif isinstance(value, bool):
+            rendered = "true" if value else "false"
+        else:
+            rendered = str(value)
+        try:
+            code, payload = util.run_helper(
+                "config.dns",
+                ["--key", key, "--value", rendered, "--config", str(DEFAULT_CONFIG_PATH)],
+            )
+        except util.NetfixError as exc:
+            return EXIT_NO_RIGHTS, {"ok": False, "error": str(exc)}
+        except util.CommandError as exc:
+            return EXIT_ERROR, {"ok": False, "error": f"config.dns {key}: {exc}"}
+        if code != EXIT_OK or payload.get("ok") is False:
+            return code, payload
+    if problems:
+        return EXIT_ERROR, {"ok": False, "error": "; ".join(problems)}
+    return EXIT_OK, {"ok": True}
 
 
 def set_ui_font_size(size: int) -> tuple[int, dict[str, object]]:
@@ -1039,6 +1072,75 @@ def get_hostlist_entries(cfg: Config) -> tuple[int, dict[str, object]]:
         "counts": counts,
         "total": len(entries),
         "entries": [{"domain": e.domain, "source": e.source} for e in entries],
+    }
+
+
+def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) -> tuple[int, dict[str, object]]:
+    """Check custom DNS resolution for Zapret-listed domains only; no system changes."""
+
+    path = hostlist_path(cfg)
+    if not path:
+        return EXIT_NOT_INSTALLED, {"ok": False, "error": "hostlist не определён"}
+    try:
+        entries = hostlist.read_entries(Path(path))
+    except OSError as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+
+    excluded_suffixes = (
+        "telegram.org", "telegram.me", "t.me", "tg.", "telegram-cdn", "cdn-telegram",
+    )
+    domains: list[str] = []
+    for entry in entries:
+        domain = entry.domain.strip().lower().rstrip(".")
+        if not domain or domain.startswith(("kws2.", "kws4.")):
+            continue
+        if any(domain == suffix or domain.endswith("." + suffix) or domain.startswith(suffix) for suffix in excluded_suffixes):
+            continue
+        # A1 excludes TgWsProxy CF domains and LinFix-managed user blocks.
+        if entry.source == "cf":
+            continue
+        if domain not in domains:
+            domains.append(domain)
+        if len(domains) >= limit:
+            break
+
+    dns_cfg = getattr(cfg, "dns", None) or config.DnsConfig()
+    servers = dns.effective_servers(dns_cfg)
+    results: list[dict[str, object]] = []
+    for domain in domains:
+        addresses: list[str] = []
+        errors: list[str] = []
+        if servers:
+            for server in servers:
+                try:
+                    found = dns.resolve_hostname(domain, server, timeout=timeout)
+                except Exception as exc:  # noqa: BLE001 — report per-domain, don't break GUI
+                    errors.append(f"{server}: {exc}")
+                    continue
+                if found:
+                    addresses = found
+                    break
+            ok = bool(addresses)
+        else:
+            addresses = dns.system_resolve_hostname(domain)
+            ok = bool(addresses)
+        results.append({"domain": domain, "ok": ok, "addresses": addresses, "error": "; ".join(errors)})
+
+    ok_count = sum(1 for item in results if item["ok"])
+    return EXIT_OK, {
+        "ok": True,
+        "scope": "zapret_only",
+        "system_dns_changed": False,
+        "nfqws2_changed": False,
+        "tgwsproxy_changed": False,
+        "dns_mode": dns_cfg.mode,
+        "dns_provider": dns_cfg.provider,
+        "custom_servers": list(dns_cfg.custom_servers),
+        "effective_servers": servers,
+        "total": len(results),
+        "ok_count": ok_count,
+        "results": results,
+        "hostlist": path,
     }
 
 
