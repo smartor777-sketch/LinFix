@@ -52,6 +52,35 @@ class DnsScreen:
         # ------------------------- Тестирование -------------------------
         # «Пояснения вверху раздела про тестовый режим» живут внутри подвкладки.
         common.pack(self.testing_box, self.hint)
+
+        # DNS provider list (which provider to TEST / use for custom DNS checks).
+        # Restored in «Тестирование»; custom DNS routing is a separate subsection.
+        self.provider_combo = Gtk.ComboBoxText()
+        self.provider_combo.set_hexpand(False)
+        self.provider_combo.set_halign(Gtk.Align.START)
+        self.provider_combo.set_size_request(360, -1)
+        try:
+            self.provider_combo.set_popup_fixed_width(True)
+            self.provider_combo.set_wrap_width(1)
+        except (AttributeError, TypeError):
+            pass
+        self.provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS"))
+        for provider in dns.KNOWN_PROVIDERS:
+            self.provider_combo.append(provider.id, provider.name)
+        self.provider_combo.append(dns.CUSTOM_PROVIDER, _("Свой DNS-сервер (IPv4/IPv6)"))
+        self.provider_combo.set_active_id(dns.SYSTEM_PROVIDER)
+        self.provider_combo.connect("changed", lambda *_: self._update_custom_sensitivity())
+        common.pack(self.testing_box, self.provider_combo)
+
+        self.provider_info = common.label("", wrap=True)
+        common.pack(self.testing_box, self.provider_info)
+
+        self.custom_entry = common.entry()
+        self.custom_entry.set_placeholder_text(_("DNS-серверы IPv4/IPv6 через пробел/запятую/новую строку"))
+        self.custom_entry.set_hexpand(False)
+        self.custom_entry.set_halign(Gtk.Align.START)
+        self.custom_entry.set_size_request(420, -1)
+        common.pack(self.testing_box, self.custom_entry)
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
         self.test_button = common.button(_("Проверка DNS провайдера"), lambda _: self.test_zapret_only())
         common.pack(buttons, self.test_button)
@@ -259,32 +288,6 @@ class DnsScreen:
             ),
         )
 
-        self.provider_combo = Gtk.ComboBoxText()
-        self.provider_combo.set_hexpand(False)
-        self.provider_combo.set_halign(Gtk.Align.START)
-        self.provider_combo.set_size_request(360, -1)
-        try:
-            self.provider_combo.set_popup_fixed_width(True)
-            self.provider_combo.set_wrap_width(1)
-        except (AttributeError, TypeError):
-            pass
-        self.provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS"))
-        for provider in dns.KNOWN_PROVIDERS:
-            self.provider_combo.append(provider.id, provider.name)
-        self.provider_combo.append(dns.CUSTOM_PROVIDER, _("Свой DNS-сервер (IPv4/IPv6)"))
-        self.provider_combo.set_active_id(dns.SYSTEM_PROVIDER)
-        self.provider_combo.connect("changed", lambda *_: self._update_custom_sensitivity())
-        common.pack(self.routing_box, self.provider_combo)
-
-        self.provider_info = common.label("", wrap=True)
-        common.pack(self.routing_box, self.provider_info)
-
-        self.custom_entry = common.entry()
-        self.custom_entry.set_placeholder_text(_("DNS-серверы IPv4/IPv6 через пробел/запятую/новую строку"))
-        self.custom_entry.set_hexpand(False)
-        self.custom_entry.set_halign(Gtk.Align.START)
-        self.custom_entry.set_size_request(420, -1)
-        common.pack(self.routing_box, self.custom_entry)
 
         # Custom DNS not from provider list: check syntactically + that it
         # actually answers, then SAVE to LinFix config.  No system DNS change;
