@@ -19,6 +19,9 @@ class DnsTests(unittest.TestCase):
         self.assertIn("yandex", ids)
         self.assertIn("comss.one", ids)
         self.assertIn("xbox-dns", ids)
+        for provider_id in ("wlrus", "geohide", "astracat", "dagami", "nullsproxy"):
+            self.assertIn(provider_id, ids)
+        self.assertNotIn("supersell", ids)
         cloudflare = dns.provider_by_id("cloudflare")
         self.assertIn("1.1.1.1", cloudflare.ipv4)
         google = dns.provider_by_id("google")

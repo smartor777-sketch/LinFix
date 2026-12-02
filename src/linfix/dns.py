@@ -35,6 +35,7 @@ class DnsProvider:
     doh: str = ""
     notes: str = ""
     registration: str = "Публичный resolver; проверить текущие official docs/доступность; без регистрации не гарантировано."
+    plain_tcp: bool = False
 
 
 KNOWN_PROVIDERS: tuple[DnsProvider, ...] = (
@@ -115,6 +116,53 @@ KNOWN_PROVIDERS: tuple[DnsProvider, ...] = (
         notes="Official IPv4/IPv6 + DoT/DoH; Smart DNS/special services + public DNS fallback; service availability проверять; `xbox-dns.ru/test`.",
         registration="Обычно без регистрации; проверить текущие docs.",
     ),
+    DnsProvider(
+        id="wlrus",
+        name="WLRus DNS",
+        ipv4=("95.85.240.254", "138.124.254.134"),
+        ipv6=(),
+        dot="dns.wlrus.cfd",
+        doh="https://dns.wlrus.cfd/dns-query",
+        notes="WL DNS smart DNS/SNI proxy; `site.dns.wlrus.cfd`; old IPv4/service availability проверять; no guarantee.",
+    ),
+    DnsProvider(
+        id="geohide",
+        name="GeoHide DNS",
+        ipv4=("193.233.112.67", "193.233.112.68"),
+        ipv6=(),
+        dot="dns.geohide.ru",
+        doh="https://dns.geohide.ru/dns-query",
+        notes="`dns.geohide.ru`, `geohide.ru/dns-query`, `:444`, `servers.json`, service availability проверять; Smart DNS not just DNS.",
+    ),
+    DnsProvider(
+        id="astracat",
+        name="AstraCat DNS",
+        ipv4=("135.106.217.200", "135.106.197.22"),
+        ipv6=(),
+        dot="dns.astracat.network",
+        doh="https://dns.astracat.network/dns-query",
+        notes="AstraCat/ASTRACAT recursive DNS + Smart DNS; plain/DoH/DoT listed; current availability проверять; official page can 403.",
+    ),
+    DnsProvider(
+        id="dagami",
+        name="Dagami DNS",
+        ipv4=("48.102.213.179",),
+        ipv6=(),
+        dot="dns.dagami.ru",
+        doh="https://dns.dagami.ru/dns-query",
+        notes="`dns.dagami.ru`, official IPv4; Luma fallback separate; Smart DNS/service rules + availability проверять.",
+    ),
+    DnsProvider(
+        id="nullsproxy",
+        name="NullsProxy DNS",
+        ipv4=("dns.nullsproxy.com",),
+        ipv6=(),
+        dot="dns.nullsproxy.com",
+        doh="https://dns.nullsproxy.com/dns-query",
+        notes="Supercell regional unblock + SNI proxy; not general DPI; Supercell-only spoofing; plain classic DNS TCP-only UDP disabled; IP not permanent.",
+        registration="Публичный; official docs/source; availability проверять.",
+        plain_tcp=True,
+    ),
 )
 
 PROVIDER_BY_ID = {provider.id: provider for provider in KNOWN_PROVIDERS}
@@ -166,7 +214,7 @@ def effective_servers(cfg_dns: DnsConfig) -> list[str]:
     return servers
 
 
-def resolve_hostname(hostname: str, server: str, *, timeout: float = 5.0) -> list[str]:
+def resolve_hostname(hostname: str, server: str, *, timeout: float = 5.0, tcp: bool = False) -> list[str]:
     """Resolve hostname through a specific plain-DNS server.
 
     Uses `dig` when available.  No shell=True; no system DNS modifications.
@@ -182,7 +230,7 @@ def resolve_hostname(hostname: str, server: str, *, timeout: float = 5.0) -> lis
         return [hostname]
     except ValueError:
         pass
-    if not is_dns_server(server):
+    if not is_dns_server(server) and not _is_dns_name(server):
         raise ValueError(f"некорректный DNS-сервер: {server}")
 
     dig = util.which("dig")
@@ -196,7 +244,7 @@ def resolve_hostname(hostname: str, server: str, *, timeout: float = 5.0) -> lis
                     "+short",
                     f"+time={max(1, int(timeout))}",
                     "+tries=1",
-                    "+notcp",
+                    "+tcp" if tcp else "+notcp",
                     hostname,
                     record,
                 ],
@@ -364,7 +412,7 @@ def check_provider(
     else:
         args = [dig, f"@{server}", "+short", f"+time={max(1, int(timeout))}", "+tries=1"]
         if protocol == "plain":
-            args.append("+notcp")
+            args.append("+tcp" if selected is not None and selected.plain_tcp else "+notcp")
         elif protocol == "dot":
             args[1:1] = ["-p", "853"]
             args.extend(["+tls", "+tls-ca", f"+tls-hostname={tls_name}"])

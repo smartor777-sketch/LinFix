@@ -1135,6 +1135,8 @@ def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) 
 
     dns_cfg = getattr(cfg, "dns", None) or config.DnsConfig()
     servers = dns.effective_servers(dns_cfg)
+    selected_provider = dns.provider_by_id(dns_cfg.provider)
+    plain_tcp = bool(selected_provider.plain_tcp) if selected_provider is not None else False
     results: list[dict[str, object]] = []
     for domain in domains:
         addresses: list[str] = []
@@ -1143,7 +1145,7 @@ def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) 
         if servers:
             for server in servers:
                 try:
-                    found = dns.resolve_hostname(domain, server, timeout=timeout)
+                    found = dns.resolve_hostname(domain, server, timeout=timeout, tcp=plain_tcp)
                 except Exception as exc:  # noqa: BLE001 — report per-domain, don't break GUI
                     errors.append(f"{server}: {exc}")
                     continue
