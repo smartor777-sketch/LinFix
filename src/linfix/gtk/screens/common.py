@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from gi.repository import Gtk, Pango
+from gi.repository import Gdk, Gtk, Pango
 
 from ..i18n import _
 
@@ -155,8 +155,19 @@ def message(app, text: str) -> None:
         buttons=Gtk.ButtonsType.OK,
         text=text,
     )
-    dialog.run()
+    # Кнопка копирования доступна в любом сообщении/окне ошибки.
+    dialog.add_button(_("Копировать"), Gtk.ResponseType.APPLY)
+    copied = False
+    while True:
+        response = dialog.run()
+        if response != Gtk.ResponseType.APPLY:
+            break
+        clipboard = Gtk.Clipboard.get_for_display(Gdk.Display.get_default(), Gdk.SELECTION_CLIPBOARD)
+        clipboard.set_text(text, len(text.encode("utf-8")))
+        copied = True
     dialog.destroy()
+    if copied:
+        toast(app, _("Текст скопирован"))
 
 
 def screen_box(title: str, *children: Gtk.Widget, spacing: int = 12, margin: int = 16) -> Gtk.Box:

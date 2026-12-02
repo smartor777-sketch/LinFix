@@ -1090,3 +1090,45 @@ class DnsInfoTests(unittest.TestCase):
         children = screen.box.get_children()
         self.assertTrue(any(isinstance(c, Gtk.Label) and c.get_text() == "Проверка DNS провайдеров" and c.get_style_context().has_class("screen-title") for c in children))
         app.window.destroy()
+
+
+class MessageCopyTests(unittest.TestCase):
+    def test_message_has_copy_button_and_copies_text(self) -> None:
+        from linfix.gtk.screens import common
+
+        instances = []
+
+        class FakeDialog:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+                self.buttons = []
+                self.destroyed = False
+                self._responses = iter([Gtk.ResponseType.APPLY, Gtk.ResponseType.OK])
+                instances.append(self)
+
+            def add_button(self, label, response):
+                self.buttons.append((label, response))
+
+            def run(self):
+                return next(self._responses)
+
+            def destroy(self):
+                self.destroyed = True
+
+        class FakeClipboard:
+            def __init__(self):
+                self.copied = None
+
+            def set_text(self, text, length):
+                self.copied = (text, length)
+
+        app = type("App", (), {})()
+        app.window = type("Window", (), {"statusbar": type("Status", (), {"push": lambda *a, **k: None, "get_context_id": lambda *a: 0})()})()
+        clipboard = FakeClipboard()
+        with patch.object(common.Gtk, "MessageDialog", FakeDialog), patch.object(common.Gtk.Clipboard, "get_for_display", return_value=clipboard):
+            common.message(app, "Ошибка теста ✓")
+
+        dialog = instances[0]
+        self.assertIn(("Копировать", Gtk.ResponseType.APPLY), dialog.buttons)
+        self.assertTrue(dialog.destroyed)
+        self.assertEqual(clipboard.copied, ("Ошибка теста ✓", len("Ошибка теста ✓".encode("utf-8"))))
