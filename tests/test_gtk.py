@@ -1086,4 +1086,5 @@ class DnsInfoTests(unittest.TestCase):
         self.assertIn("nfqws2", fail)
         self.assertIn("system_dns_changed=false", checked)
         self.assertEqual(screen.test_button.get_label(), "Проверка DNS провайдеров")
+        self.assertEqual(screen.help_title.get_text(), "Проверка DNS провайдеров")
         app.window.destroy()
