@@ -1,4 +1,4 @@
-"""Раздел DNS: safe A1 custom DNS for Zapret-only LinFix checks."""
+"""Раздел DNS: safe custom DNS for Zapret-only LinFix checks."""
 
 from __future__ import annotations
 
@@ -17,9 +17,9 @@ class DnsScreen:
 
         self.hint = common.label(
             _(
-                "A1: custom DNS применяется только к собственным проверкам LinFix "
-                "для доменов из списка Zapret. Системный DNS Linux, nfqws2, mdig, "
-                "systemd-resolved, NetworkManager и TgWsProxy не меняются."
+                "Custom DNS применяется только к собственным проверкам LinFix "
+                "для доменов из списка Zapret; это подраздел проверки DNS-провайдеров. "
+                "Системный DNS Linux, nfqws2, mdig, systemd-resolved, NetworkManager и TgWsProxy не меняются."
             ),
             wrap=True,
             css_class="hint-italic",
@@ -55,7 +55,7 @@ class DnsScreen:
         common.pack(self.box, self.scope_label)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
-        self.test_button = common.button(_("Проверка DNS провайдеров"), lambda _: self.test_zapret_only())
+        self.test_button = common.button(_("Проверка DNS провайдера"), lambda _: self.test_zapret_only())
         common.pack(buttons, self.test_button)
         common.pack(self.box, buttons)
 
@@ -188,7 +188,7 @@ class DnsScreen:
 
     def _what_checked_text(self) -> str:
         return _(
-            "Кнопка «Проверка DNS провайдеров» вызывает api.zapret_dns_preflight.\n\n"
+            "Кнопка «Проверка DNS провайдера» вызывает api.zapret_dns_preflight.\n\n"
             "Что проверяется:\n"
             "• текущий Zapret hostlist target; максимум 20 доменов; timeout 5 с;\n"
             "• DNS-резолвинг домена в хотя бы один валидный IPv4/IPv6 адрес;\n"
@@ -200,7 +200,7 @@ class DnsScreen:
             "• TLS/HTTP; `nfqws2`; Zapret-стратегия; TgWsProxy; Telegram end-to-end;\n"
             "• не меняется system DNS, nfqws2, mdig, systemd-resolved, NetworkManager, TgWsProxy.\n\n"
             "Фильтры: пустые домены, kws2/kws4, Telegram/CF-прокси, TgWsProxy CF-блок исключаются. "
-            "Реальный nfqws2 по-прежнему использует системный DNS; A1 не меняет nfqws2."
+            "Реальный nfqws2 по-прежнему использует системный DNS; этот режим не меняет nfqws2."
         )
 
     def _fail_text(self) -> str:
@@ -236,32 +236,42 @@ class DnsScreen:
             common.message(self.app, _("Ошибка сохранения DNS перед проверкой: {err}").format(err=exc))
             return
         self.test_button.set_sensitive(False)
+        self.test_button.set_label(_("⏳ Идёт проверка работы DNS…"))
+        self.status.set_text(_("⏳ Идёт проверка работы DNS…"))
 
         def job():
             return api.zapret_dns_preflight(self.app.cfg)
 
-        def done(result) -> None:
+        def restore_button() -> None:
             self.test_button.set_sensitive(True)
+            self.test_button.set_label(_("Проверка DNS провайдера"))
+
+        def done(result) -> None:
+            restore_button()
             code, payload = result
             if code != api.EXIT_OK or payload.get("ok") is False:
                 common.message(self.app, str(payload.get("error") or _("Ошибка DNS-проверки")))
                 return
+            tested_servers = ", ".join(str(x) for x in payload.get("tested_dns_servers") or payload.get("effective_servers") or []) or _("system DNS")
             lines = [
                 _("Zapret-only DNS: {ok}/{total}").format(ok=payload.get("ok_count", 0), total=payload.get("total", 0)),
                 _("system_dns_changed=false, nfqws2_changed=false, tgwsproxy_changed=false"),
                 _("mode={mode}, provider={provider}, effective_servers={servers}").format(
                     mode=payload.get("dns_mode"),
                     provider=payload.get("dns_provider"),
-                    servers=", ".join(str(x) for x in payload.get("effective_servers") or []) or _("system DNS"),
+                    servers=tested_servers,
                 ),
+                _("Тестирование выполнено для DNS-сервера(ов): {servers}").format(servers=tested_servers),
             ]
             for item in list(payload.get("results") or [])[:10]:
                 addresses = ",".join(str(a) for a in item.get("addresses") or [])
-                lines.append(f"{'OK' if item.get('ok') else 'FAIL'} {item.get('domain')} {addresses}")
+                via = item.get("dns_server") or tested_servers
+                lines.append(f"{'OK' if item.get('ok') else 'FAIL'} {item.get('domain')} {addresses} [DNS={via}]")
             self.status.set_text("\n".join(lines))
 
         def failed(exc: Exception) -> None:
-            self.test_button.set_sensitive(True)
+            restore_button()
             common.message(self.app, _("Ошибка DNS-проверки: {err}").format(err=exc))
+
 
         run_in_thread(job, on_done=done, on_error=failed)

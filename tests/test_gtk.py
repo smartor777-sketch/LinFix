@@ -1085,7 +1085,7 @@ class DnsInfoTests(unittest.TestCase):
         self.assertIn("_domainkey.youtube.com", fail)
         self.assertIn("nfqws2", fail)
         self.assertIn("system_dns_changed=false", checked)
-        self.assertEqual(screen.test_button.get_label(), "Проверка DNS провайдеров")
+        self.assertEqual(screen.test_button.get_label(), "Проверка DNS провайдера")
         self.assertEqual(screen.help_title.get_text(), "Пояснения")
         children = screen.box.get_children()
         self.assertTrue(any(isinstance(c, Gtk.Label) and c.get_text() == "Проверка DNS провайдеров" and c.get_style_context().has_class("screen-title") for c in children))

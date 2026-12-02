@@ -1,7 +1,7 @@
 """Safe custom DNS providers for LinFix-only checks.
 
-A1 scope: custom DNS can be used by LinFix's own checks for domains from the
-Zapret hostlist.  This module never changes /etc/resolv.conf, NetworkManager,
+Custom DNS can be used by LinFix's own checks for domains from the Zapret
+hostlist. This module never changes /etc/resolv.conf, NetworkManager,
 systemd-resolved, nfqws2, mdig, or TgWsProxy.
 """
 
@@ -92,6 +92,26 @@ KNOWN_PROVIDERS: tuple[DnsProvider, ...] = (
         dot="",
         doh="",
         notes="Basic; safe/family variants отдельно; региональная доступность проверять.",
+    ),
+    DnsProvider(
+        id="comss.one",
+        name="Comss.one DNS",
+        ipv4=("45.8.146.108", "45.8.146.110", "91.107.124.176"),
+        ipv6=(),
+        dot="dns.comss.one",
+        doh="https://dns.comss.one/dns-query",
+        notes="Official DoH/DoT/DoQ `dns.comss.one`; plain-DNS IP list not clearly active in current docs; filtering/privacy проверять; endpoint current availability проверять.",
+        registration="Публичный; без регистрации не гарантировано; проверить текущие docs.",
+    ),
+    DnsProvider(
+        id="xbox-dns",
+        name="Xbox DNS (xbox-dns.ru)",
+        ipv4=("111.88.96.54", "111.88.96.55"),
+        ipv6=("2a00:ab00:1233:26::50", "2a00:ab00:1233:26::51"),
+        dot="xbox-dns.ru",
+        doh="https://xbox-dns.ru/dns-query",
+        notes="Official IPv4/IPv6 + DoT/DoH; Smart DNS/special services + public DNS fallback; service availability проверять; `xbox-dns.ru/test`.",
+        registration="Обычно без регистрации; проверить текущие docs.",
     ),
 )
 

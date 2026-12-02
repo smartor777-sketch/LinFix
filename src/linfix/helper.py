@@ -385,7 +385,7 @@ def action_config_dns(args: argparse.Namespace) -> tuple[int, dict[str, object]]
     if key == "mode" and value not in dns_mod.DNS_MODES:
         raise HelperError("config.dns: mode должен быть system|custom")
     if key == "scope" and value != "zapret_only":
-        raise HelperError("config.dns: A1 scope должен быть zapret_only")
+        raise HelperError("config.dns: scope должен быть zapret_only")
     if key == "apply_all" and value not in {"true", "false"}:
         raise HelperError("config.dns: apply_all должен быть true/false")
     if key == "provider" and value not in {p.id for p in dns_mod.KNOWN_PROVIDERS} | {dns_mod.CUSTOM_PROVIDER}:

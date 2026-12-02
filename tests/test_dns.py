@@ -17,6 +17,8 @@ class DnsTests(unittest.TestCase):
         self.assertIn("adguard", ids)
         self.assertIn("opendns", ids)
         self.assertIn("yandex", ids)
+        self.assertIn("comss.one", ids)
+        self.assertIn("xbox-dns", ids)
         cloudflare = dns.provider_by_id("cloudflare")
         self.assertIn("1.1.1.1", cloudflare.ipv4)
         google = dns.provider_by_id("google")
@@ -27,6 +29,15 @@ class DnsTests(unittest.TestCase):
         self.assertIn("94.140.15.15", adguard.ipv4)
         opendns = dns.provider_by_id("opendns")
         self.assertIn("208.67.222.222", opendns.ipv4)
+        comss = dns.provider_by_id("comss.one")
+        self.assertIn("dns.comss.one", comss.dot)
+        self.assertIn("https://dns.comss.one/dns-query", comss.doh)
+        xbox = dns.provider_by_id("xbox-dns")
+        self.assertIn("111.88.96.54", xbox.ipv4)
+        self.assertIn("111.88.96.55", xbox.ipv4)
+        self.assertIn("2a00:ab00:1233:26::50", xbox.ipv6)
+        self.assertIn("xbox-dns.ru", xbox.dot)
+        self.assertIn("https://xbox-dns.ru/dns-query", xbox.doh)
 
     def test_parse_servers(self) -> None:
         self.assertEqual(

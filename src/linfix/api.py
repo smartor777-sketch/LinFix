@@ -437,7 +437,7 @@ def set_tgws_watchdog(enabled: bool) -> tuple[int, dict[str, object]]:
 
 
 def set_dns_config(changes: dict[str, object]) -> tuple[int, dict[str, object]]:
-    """Save [dns] A1 settings through privileged helper with backup/rollback."""
+    """Save [dns] Zapret-only settings through privileged helper with backup/rollback."""
 
     problems: list[str] = []
     for key, value in changes.items():
@@ -1096,7 +1096,7 @@ def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) 
             continue
         if any(domain == suffix or domain.endswith("." + suffix) or domain.startswith(suffix) for suffix in excluded_suffixes):
             continue
-        # A1 excludes TgWsProxy CF domains and LinFix-managed user blocks.
+        # Zapret-only scope excludes TgWsProxy CF domains.
         if entry.source == "cf":
             continue
         if domain not in domains:
@@ -1110,6 +1110,7 @@ def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) 
     for domain in domains:
         addresses: list[str] = []
         errors: list[str] = []
+        dns_server: str | None = None
         if servers:
             for server in servers:
                 try:
@@ -1119,12 +1120,14 @@ def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) 
                     continue
                 if found:
                     addresses = found
+                    dns_server = server
                     break
             ok = bool(addresses)
         else:
             addresses = dns.system_resolve_hostname(domain)
             ok = bool(addresses)
-        results.append({"domain": domain, "ok": ok, "addresses": addresses, "error": "; ".join(errors)})
+            dns_server = "system DNS" if ok else None
+        results.append({"domain": domain, "ok": ok, "addresses": addresses, "dns_server": dns_server, "tested_dns_server": dns_server, "error": "; ".join(errors)})
 
     ok_count = sum(1 for item in results if item["ok"])
     return EXIT_OK, {
@@ -1137,6 +1140,7 @@ def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) 
         "dns_provider": dns_cfg.provider,
         "custom_servers": list(dns_cfg.custom_servers),
         "effective_servers": servers,
+        "tested_dns_servers": servers if servers else ["system DNS"],
         "total": len(results),
         "ok_count": ok_count,
         "results": results,

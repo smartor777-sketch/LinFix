@@ -70,8 +70,8 @@ class DnsConfig:
     mode: str = "system"  # system|custom
     provider: str = "cloudflare"  # known provider id or custom
     custom_servers: tuple[str, ...] = ()
-    scope: str = "zapret_only"  # A1 safe scope: only LinFix checks for Zapret domains
-    apply_all: bool = False  # reserved; A1 does not change system DNS or nfqws2
+    scope: str = "zapret_only"  # safe Zapret-only scope: only LinFix checks for Zapret domains
+    apply_all: bool = False  # reserved; this scope does not change system DNS or nfqws2
 
 
 @dataclass(frozen=True)
