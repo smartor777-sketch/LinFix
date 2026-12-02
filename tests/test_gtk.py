@@ -1108,12 +1108,22 @@ class DnsInfoTests(unittest.TestCase):
         self.assertIsInstance(screen.stack, Gtk.Stack)
         self.assertEqual(screen.stack.get_child_by_name("testing"), screen.testing_box)
         self.assertEqual(screen.stack.get_child_by_name("routing"), screen.routing_box)
-        # switchable buttons
-        self.assertIsInstance(screen.switcher, Gtk.StackSwitcher)
-        self.assertEqual(screen.switcher.get_stack(), screen.stack)
-        # names
-        titles = {screen.stack.child_get_property(screen.testing_box, "title"), screen.stack.child_get_property(screen.routing_box, "title")}
-        self.assertEqual(titles, {"Тестирование", "Custom DNS routing"})
+        # switchable wide buttons, like «Диагностика» modes (tab-button)
+        self.assertIsInstance(screen.subsection_buttons, Gtk.Box)
+        self.assertTrue(screen.subsection_buttons.get_homogeneous())
+        self.assertEqual(screen.testing_mode_button.get_label(), "Тестирование")
+        self.assertEqual(screen.routing_mode_button.get_label(), "Custom DNS routing")
+        self.assertIn("tab-button", screen.testing_mode_button.get_style_context().list_classes())
+        self.assertIn("tab-button", screen.routing_mode_button.get_style_context().list_classes())
+        # switching works
+        screen.set_subsection("routing")
+        self.assertEqual(screen.stack.get_visible_child_name(), "routing")
+        self.assertIn("active", screen.routing_mode_button.get_style_context().list_classes())
+        screen.set_subsection("testing")
+        self.assertEqual(screen.stack.get_visible_child_name(), "testing")
+        # hint about test mode moved into Тестирование subsection (not screen-level)
+        self.assertIn(screen.hint, screen.testing_box.get_children())
+        self.assertNotIn(screen.hint, screen.box.get_children())
         # bottom label + ❓ in routing subsection
         self.assertEqual(screen.routing_info_button.get_label(), "❓")
         routing_labels = [c for c in screen.routing_box.get_children() if isinstance(c, Gtk.Label)]

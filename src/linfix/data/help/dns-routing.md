@@ -11,7 +11,7 @@
 - `mdig`: custom DNS используется для **resolution списка → ipset**, не для всех приложений. `mdig` резолвит произвольный список доменов, **не «список приложений»**.
 - **TgWsProxy/CF-прокси** и `kws2.*` / `kws4.*` исключаются. `nfqws2` фильтрация (`--hostlist`, `--ipset`, `--filter-*`) — **отдельно** от DNS.
 - **`nfqws2` DNS extraction** работает только по plain **UDP53 ответам source port 53**, не DoT/DoH; см. `80-dns-intercept`. Отдельный безопасный dry-run `mdig`, **не** `nfqws2 apply`.
-- **Текущая сборка**: custom DNS используется **только для собственных проверок LinFix** по Zapret-доменам (A1) и safe `mdig` dry-run (A2 `0.8.0`); **реальный routing не включён**, `nfqws2` остаётся на system DNS.
+- **Текущая сборка**: custom DNS используется **только для собственных проверок LinFix** по Zapret-доменам и safe `mdig` dry-run; **реальный routing не включён**, `nfqws2` остаётся на system DNS.
 
 ### 2. Глобальный DNS в системе
 
@@ -33,4 +33,4 @@
 - **No silent system-DNS fallback**; raw DNS не сохраняется; secrets не логируются.
 - `nfqws2`, `mdig`, `systemd-resolved`, NetworkManager, **system DNS**, `TgWsProxy` **не меняются**.
 - `apply_all=false`, `scope=zapret_only`, `nfqws2_changed=false`, `mdig_changed=false`, `system_dns_changed=false`, `tgwsproxy_changed=false`.
-- `nfqws2 + mdig` реальный apply — отдельный **A2** этап с backup/rollback + explicit restart + smoke, не эта вкладка.
+- `nfqws2 + mdig` реальный apply — отдельный последующий этап с backup/rollback + explicit restart + smoke, не эта вкладка.

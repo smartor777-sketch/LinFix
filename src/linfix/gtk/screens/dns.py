@@ -24,19 +24,34 @@ class DnsScreen:
             wrap=True,
             css_class="hint-italic",
         )
-        common.pack(self.box, self.hint)
 
-        # Two subsections switchable by buttons: Тестирование / Custom DNS routing.
+        # Two subsections switchable by wide buttons, like «Диагностика»:
+        # Тестирование / Custom DNS routing.
+        self.subsection_buttons = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_bottom=8
+        )
+        self.subsection_buttons.set_homogeneous(True)
+        self.subsection_buttons.set_hexpand(True)
+        self.testing_mode_button = common.button(
+            _("Тестирование"), lambda _: self.set_subsection("testing"), css_class="tab-button"
+        )
+        self.routing_mode_button = common.button(
+            _("Custom DNS routing"), lambda _: self.set_subsection("routing"), css_class="tab-button"
+        )
+        for mode_button in (self.testing_mode_button, self.routing_mode_button):
+            mode_button.set_hexpand(True)
+            common.pack(self.subsection_buttons, mode_button)
+        common.pack(self.box, self.subsection_buttons)
+
         self.stack = Gtk.Stack()
-        self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
-        self.switcher = Gtk.StackSwitcher()
-        self.switcher.set_stack(self.stack)
-        common.pack(self.box, self.switcher)
-
+        self.stack.set_homogeneous(False)
+        self.stack.set_hexpand(True)
         self.testing_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.routing_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
 
         # ------------------------- Тестирование -------------------------
+        # «Пояснения вверху раздела про тестовый режим» живут внутри подвкладки.
+        common.pack(self.testing_box, self.hint)
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
         self.test_button = common.button(_("Проверка DNS провайдера"), lambda _: self.test_zapret_only())
         common.pack(buttons, self.test_button)
@@ -217,7 +232,7 @@ class DnsScreen:
         # --------------------- Custom DNS routing ---------------------
         # NOTE (honest scope): this subsection is named "Custom DNS routing",
         # but in this build NOTHING is applied.  Choosing custom DNS affects
-        # only LinFix's own checks (A1) + safe `mdig` dry-run (A2); it does
+        # only LinFix's own checks + safe `mdig` dry-run; it does
         # NOT enable routing.  No nfqws2/mdig/systemd-resolved/NetworkManager/
         # TgWsProxy/system-DNS changes; no silent system-DNS fallback;
         # scope=zapret_only; apply_all=false; nfqws2_changed=false.
@@ -323,12 +338,33 @@ class DnsScreen:
         routing_help_row.pack_start(self.routing_info_button, False, False, 0)
         common.pack(self.routing_box, routing_help_row)
 
-        self.stack.add_titled(self.testing_box, "testing", _("Тестирование"))
-        self.stack.add_titled(self.routing_box, "routing", _("Custom DNS routing"))
+        self.stack.add_named(self.testing_box, "testing")
+        self.stack.add_named(self.routing_box, "routing")
         common.pack(self.box, self.stack)
+
+        self.subsection = "testing"
+        self.stack.set_visible_child_name("testing")
+        self.set_subsection("testing")
 
         self._update_custom_sensitivity()
         self.load()
+
+    def set_subsection(self, mode: str) -> None:
+        """Show only the selected DNS subsection (like «Диагностика» modes)."""
+
+        if mode not in ("testing", "routing"):
+            return
+        self.subsection = mode
+        self.stack.set_visible_child_name(mode)
+        for name, button in (
+            ("testing", self.testing_mode_button),
+            ("routing", self.routing_mode_button),
+        ):
+            context = button.get_style_context()
+            if name == mode:
+                context.add_class("active")
+            else:
+                context.remove_class("active")
 
     def _update_custom_sensitivity(self) -> None:
         provider_id = self.provider_combo.get_active_id() or dns.SYSTEM_PROVIDER
