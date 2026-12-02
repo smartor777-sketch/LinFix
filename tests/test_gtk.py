@@ -374,9 +374,11 @@ class CustomDnsSaveTests(unittest.TestCase):
         from linfix import dns as ldns
         screen.provider_combo.set_active_id(ldns.CUSTOM_PROVIDER)
         screen.custom_entry.set_text("1.1.1.1 8.8.8.8")
+        sync_run = lambda job, on_done=None, on_error=None: on_done(job())
         with patch.object(screen, "_test_custom_dns_server", return_value=(True, "")), \
                 patch("linfix.api.set_dns_config", return_value=(app.__class__ and 0, {"ok": True})) as setcfg, \
                 patch("linfix.api.EXIT_OK", 0), \
+                patch("linfix.gtk.screens.dns.run_in_thread", sync_run), \
                 patch("linfix.gtk.screens.common.error") as err, \
                 patch("linfix.gtk.screens.common.toast"):
             screen.save_custom_dns()
@@ -394,9 +396,12 @@ class CustomDnsSaveTests(unittest.TestCase):
         from linfix import dns as ldns
         screen.provider_combo.set_active_id(ldns.CUSTOM_PROVIDER)
         screen.custom_entry.set_text("203.0.113.9")
+        sync_run = lambda job, on_done=None, on_error=None: on_done(job())
         with patch.object(screen, "_test_custom_dns_server", return_value=(False, "timeout/no route")), \
                 patch("linfix.api.set_dns_config") as setcfg, \
-                patch("linfix.gtk.screens.common.error") as err:
+                patch("linfix.gtk.screens.dns.run_in_thread", sync_run), \
+                patch("linfix.gtk.screens.common.error") as err, \
+                patch("linfix.gtk.screens.common.toast"):
             screen.save_custom_dns()
         err.assert_called()
         self.assertIn("timeout", err.call_args.args[1])

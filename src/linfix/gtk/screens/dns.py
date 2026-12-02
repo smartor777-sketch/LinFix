@@ -289,9 +289,10 @@ class DnsScreen:
         # Custom DNS not from provider list: check syntactically + that it
         # actually answers, then SAVE to LinFix config.  No system DNS change;
         # no silent system-DNS fallback; routing errors are shown with copy.
-        self.save_custom_button = common.button(
-            _("Проверить и сохранить свой DNS"), lambda _: self.save_custom_dns()
-        )
+        self.save_custom_button = common.button(_("Сохранить"), lambda _: self.save_custom_dns())
+        self.save_custom_button.set_hexpand(False)
+        self.save_custom_button.set_halign(Gtk.Align.START)
+        self.save_custom_button.set_size_request(-1, -1)  # compact; no full-width
         common.pack(self.routing_box, self.save_custom_button)
 
         self.scope_label = common.label(
@@ -547,61 +548,81 @@ class DnsScreen:
             )
             return
 
+        # ⏳ notification: checking + saving custom DNS provider; ASYNC so the
+        # hourglass actually renders during the (blocking) network check.
+        servers = list(servers)
         self.save_custom_button.set_sensitive(False)
-        try:
-            failed = self._check_custom_dns_servers(servers)
-        finally:
+        self.save_custom_button.set_label(_("⏳ Проверка и сохранение…"))
+        self.status.set_text(_("⏳ Проверка и сохранение пользовательского DNS…"))
+        common.toast(self.app, _("⏳ Проверка и сохранение DNS-провайдера…"))
+
+        def restore_button() -> None:
             self.save_custom_button.set_sensitive(True)
+            self.save_custom_button.set_label(_("Сохранить"))
 
-        if failed:
-            details = "\n".join(f"• {server}: {error}" for server, error in failed)
-            common.error(
-                self.app,
+        def job():
+            return self._check_custom_dns_servers(servers)
+
+        def done(failed) -> None:
+            restore_button()
+            if failed:
+                details = "\n".join(f"• {server}: {error}" for server, error in failed)
+                common.error(
+                    self.app,
+                    _(
+                        "Нерабочий пользовательский DNS / ошибка маршрутизации DNS:\n{details}\n\n"
+                        "Не вернулся валидный IPv4/IPv6 (A/AAAA), DNS-сервер недоступен/нет маршрута/timeout; "
+                        "no silent system-DNS fallback; ничего не сохранено; nfqws2/system DNS не изменены."
+                    ).format(details=details),
+                )
+                return
+
+            changes = {
+                "mode": "custom",
+                "provider": dns.CUSTOM_PROVIDER,
+                "custom_servers": list(servers),
+                "scope": "zapret_only",
+                "apply_all": False,
+            }
+            try:
+                code, payload = api.set_dns_config(changes)
+            except Exception as exc:  # noqa: BLE001 — routing/save error window with copy
+                common.error(
+                    self.app,
+                    _("Ошибка маршрутизации/сохранения custom DNS: {err}; nfqws2/system DNS не изменены").format(err=exc),
+                )
+                return
+            if code != api.EXIT_OK or payload.get("ok") is False:
+                common.error(
+                    self.app,
+                    _(
+                        "Ошибка маршрутизации/сохранения custom DNS: {err}; "
+                        "nfqws2/system DNS не изменены; config откатан backup/rollback если применимо"
+                    ).format(err=payload.get("error") or _("неизвестная ошибка")),
+                )
+                return
+
+            try:
+                from ...config import load_config
+                self.app.cfg = load_config()
+            except Exception:
+                pass
+            common.toast(self.app, _("Свой DNS проверен и сохранён"))
+            self.status.set_text(
                 _(
-                    "Нерабочий пользовательский DNS / ошибка маршрутизации DNS:\n{details}\n\n"
-                    "Не вернулся валидный IPv4/IPv6 (A/AAAA), DNS-сервер недоступен/нет маршрута/timeout; "
-                    "no silent system-DNS fallback; ничего не сохранено; nfqws2/system DNS не изменены."
-                ).format(details=details),
+                    "Свой DNS проверен и сохранён: {servers}; system DNS/nfqws2 не менялись; apply_all=false."
+                ).format(servers=", ".join(servers))
             )
-            return
+            self._update_custom_sensitivity()
 
-        changes = {
-            "mode": "custom",
-            "provider": dns.CUSTOM_PROVIDER,
-            "custom_servers": list(servers),
-            "scope": "zapret_only",
-            "apply_all": False,
-        }
-        try:
-            code, payload = api.set_dns_config(changes)
-        except Exception as exc:  # noqa: BLE001 — routing/save error window with copy
+        def on_error(exc: Exception) -> None:
+            restore_button()
             common.error(
                 self.app,
                 _("Ошибка маршрутизации/сохранения custom DNS: {err}; nfqws2/system DNS не изменены").format(err=exc),
             )
-            return
-        if code != api.EXIT_OK or payload.get("ok") is False:
-            common.error(
-                self.app,
-                _(
-                    "Ошибка маршрутизации/сохранения custom DNS: {err}; "
-                    "nfqws2/system DNS не изменены; config откатан backup/rollback если применимо"
-                ).format(err=payload.get("error") or _("неизвестная ошибка")),
-            )
-            return
 
-        try:
-            from ...config import load_config
-            self.app.cfg = load_config()
-        except Exception:
-            pass
-        common.toast(self.app, _("Свой DNS проверен и сохранён"))
-        self.status.set_text(
-            _(
-                "Свой DNS проверен и сохранён: {servers}; system DNS/nfqws2 не менялись; apply_all=false."
-            ).format(servers=", ".join(servers))
-        )
-        self._update_custom_sensitivity()
+        run_in_thread(job, on_done=done, on_error=on_error)
 
     def _check_custom_dns_servers(self, servers: list[str]) -> list[tuple[str, str]]:
         """Return list of (server, error) for non-working custom DNS servers."""
