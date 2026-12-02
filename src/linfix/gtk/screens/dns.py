@@ -55,7 +55,7 @@ class DnsScreen:
         common.pack(self.box, self.scope_label)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
-        self.test_button = common.button(_("Проверка работоспособности DNS провайдеров"), lambda _: self.test_zapret_only())
+        self.test_button = common.button(_("Проверка DNS провайдеров"), lambda _: self.test_zapret_only())
         common.pack(buttons, self.test_button)
         common.pack(self.box, buttons)
 
@@ -188,7 +188,7 @@ class DnsScreen:
 
     def _what_checked_text(self) -> str:
         return _(
-            "Кнопка «Проверка работоспособности DNS провайдеров» вызывает api.zapret_dns_preflight.\n\n"
+            "Кнопка «Проверка DNS провайдеров» вызывает api.zapret_dns_preflight.\n\n"
             "Что проверяется:\n"
             "• текущий Zapret hostlist target; максимум 20 доменов; timeout 5 с;\n"
             "• DNS-резолвинг домена в хотя бы один валидный IPv4/IPv6 адрес;\n"
@@ -229,7 +229,11 @@ class DnsScreen:
 
     def test_zapret_only(self) -> None:
         # Проверять текущий выбор UI, а не stale app.cfg; сохранить явно с теми же правилами.
-        if not self.save():
+        try:
+            if not self.save():
+                return
+        except Exception as exc:  # noqa: BLE001 — показать реальную ошибку, не падать перед worker
+            common.message(self.app, _("Ошибка сохранения DNS перед проверкой: {err}").format(err=exc))
             return
         self.test_button.set_sensitive(False)
 
