@@ -55,6 +55,7 @@ class DnsScreen:
 
         # DNS provider list (which provider to TEST / use for custom DNS checks).
         # Restored in «Тестирование»; custom DNS routing is a separate subsection.
+        self._syncing_provider = False
         self.provider_combo = Gtk.ComboBoxText()
         self.provider_combo.set_hexpand(False)
         self.provider_combo.set_halign(Gtk.Align.START)
@@ -69,7 +70,7 @@ class DnsScreen:
             self.provider_combo.append(provider.id, provider.name)
         self.provider_combo.append(dns.CUSTOM_PROVIDER, _("Свой DNS-сервер (IPv4/IPv6)"))
         self.provider_combo.set_active_id(dns.SYSTEM_PROVIDER)
-        self.provider_combo.connect("changed", lambda *_: self._update_custom_sensitivity())
+        self.provider_combo.connect("changed", self._sync_testing_provider)
         common.pack(self.testing_box, self.provider_combo)
 
         self.provider_info = common.label("", wrap=True)
@@ -289,6 +290,26 @@ class DnsScreen:
         )
 
 
+        # DNS provider list is available here too (not only in «Тестирование»).
+        # Separate widget because GTK cannot parent one widget twice; selection
+        # is synchronized with `provider_combo`.
+        self.routing_provider_combo = Gtk.ComboBoxText()
+        self.routing_provider_combo.set_hexpand(False)
+        self.routing_provider_combo.set_halign(Gtk.Align.START)
+        self.routing_provider_combo.set_size_request(360, -1)
+        try:
+            self.routing_provider_combo.set_popup_fixed_width(True)
+            self.routing_provider_combo.set_wrap_width(1)
+        except (AttributeError, TypeError):
+            pass
+        self.routing_provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS"))
+        for provider in dns.KNOWN_PROVIDERS:
+            self.routing_provider_combo.append(provider.id, provider.name)
+        self.routing_provider_combo.append(dns.CUSTOM_PROVIDER, _("Свой DNS-сервер (IPv4/IPv6)"))
+        self.routing_provider_combo.set_active_id(dns.SYSTEM_PROVIDER)
+        self.routing_provider_combo.connect("changed", self._sync_routing_provider)
+        common.pack(self.routing_box, self.routing_provider_combo)
+
         # Custom DNS not from provider list: check syntactically + that it
         # actually answers, then SAVE to LinFix config.  No system DNS change;
         # no silent system-DNS fallback; routing errors are shown with copy.
@@ -377,6 +398,30 @@ class DnsScreen:
                 context.add_class("active")
             else:
                 context.remove_class("active")
+
+    def _sync_testing_provider(self, *_args) -> None:
+        if self._syncing_provider:
+            return
+        active = self.provider_combo.get_active_id()
+        self._syncing_provider = True
+        try:
+            if hasattr(self, "routing_provider_combo") and self.routing_provider_combo.get_active_id() != active:
+                self.routing_provider_combo.set_active_id(active)
+        finally:
+            self._syncing_provider = False
+        self._update_custom_sensitivity()
+
+    def _sync_routing_provider(self, *_args) -> None:
+        if self._syncing_provider:
+            return
+        active = self.routing_provider_combo.get_active_id()
+        self._syncing_provider = True
+        try:
+            if self.provider_combo.get_active_id() != active:
+                self.provider_combo.set_active_id(active)
+        finally:
+            self._syncing_provider = False
+        self._update_custom_sensitivity()
 
     def _update_custom_sensitivity(self) -> None:
         provider_id = self.provider_combo.get_active_id() or dns.SYSTEM_PROVIDER
