@@ -286,6 +286,14 @@ class DnsScreen:
         self.custom_entry.set_size_request(420, -1)
         common.pack(self.routing_box, self.custom_entry)
 
+        # Custom DNS not from provider list: check syntactically + that it
+        # actually answers, then SAVE to LinFix config.  No system DNS change;
+        # no silent system-DNS fallback; routing errors are shown with copy.
+        self.save_custom_button = common.button(
+            _("Проверить и сохранить свой DNS"), lambda _: self.save_custom_dns()
+        )
+        common.pack(self.routing_box, self.save_custom_button)
+
         self.scope_label = common.label(
             _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
             wrap=True,
@@ -497,6 +505,143 @@ class DnsScreen:
 
     def _show_provider_list_info(self, _button=None) -> None:
         self.provider_list_info_popover.popup()
+
+    def save_custom_dns(self) -> None:
+        """Validate + test + SAVE user custom DNS (not from provider list).
+
+        Syntactically invalid custom DNS → copyable error window.  Non-working
+        DNS / routing (save/apply) errors → copyable error window.  No silent
+        system-DNS fallback; no system DNS/nfqws2/mdig change; nothing applied.
+        """
+
+        provider_id = self.provider_combo.get_active_id() or dns.SYSTEM_PROVIDER
+        if provider_id != dns.CUSTOM_PROVIDER:
+            common.error(
+                self.app,
+                _(
+                    "Сохранение своего DNS: выберите «Свой DNS-сервер (IPv4/IPv6)». "
+                    "Пользовательский DNS не из списка провайдеров сохраняется как provider=custom."
+                ),
+            )
+            return
+
+        raw = self.custom_entry.get_text()
+        try:
+            servers = dns.parse_servers(raw.replace("\n", " "))
+        except ValueError as exc:
+            common.error(
+                self.app,
+                _(
+                    "Неправильно введённый пользовательский DNS: {err}\n\n"
+                    "Нужен IPv4/IPv6 адрес; no silent system-DNS fallback; ничего не сохранено."
+                ).format(err=exc),
+            )
+            return
+        if not servers:
+            common.error(
+                self.app,
+                _(
+                    "Неправильно введённый пользовательский DNS: пустой список. "
+                    "Укажите хотя бы один IPv4/IPv6 DNS-сервер; system-DNS fallback запрещён; ничего не сохранено."
+                ),
+            )
+            return
+
+        self.save_custom_button.set_sensitive(False)
+        try:
+            failed = self._check_custom_dns_servers(servers)
+        finally:
+            self.save_custom_button.set_sensitive(True)
+
+        if failed:
+            details = "\n".join(f"• {server}: {error}" for server, error in failed)
+            common.error(
+                self.app,
+                _(
+                    "Нерабочий пользовательский DNS / ошибка маршрутизации DNS:\n{details}\n\n"
+                    "Не вернулся валидный IPv4/IPv6 (A/AAAA), DNS-сервер недоступен/нет маршрута/timeout; "
+                    "no silent system-DNS fallback; ничего не сохранено; nfqws2/system DNS не изменены."
+                ).format(details=details),
+            )
+            return
+
+        changes = {
+            "mode": "custom",
+            "provider": dns.CUSTOM_PROVIDER,
+            "custom_servers": list(servers),
+            "scope": "zapret_only",
+            "apply_all": False,
+        }
+        try:
+            code, payload = api.set_dns_config(changes)
+        except Exception as exc:  # noqa: BLE001 — routing/save error window with copy
+            common.error(
+                self.app,
+                _("Ошибка маршрутизации/сохранения custom DNS: {err}; nfqws2/system DNS не изменены").format(err=exc),
+            )
+            return
+        if code != api.EXIT_OK or payload.get("ok") is False:
+            common.error(
+                self.app,
+                _(
+                    "Ошибка маршрутизации/сохранения custom DNS: {err}; "
+                    "nfqws2/system DNS не изменены; config откатан backup/rollback если применимо"
+                ).format(err=payload.get("error") or _("неизвестная ошибка")),
+            )
+            return
+
+        try:
+            from ...config import load_config
+            self.app.cfg = load_config()
+        except Exception:
+            pass
+        common.toast(self.app, _("Свой DNS проверен и сохранён"))
+        self.status.set_text(
+            _(
+                "Свой DNS проверен и сохранён: {servers}; system DNS/nfqws2 не менялись; apply_all=false."
+            ).format(servers=", ".join(servers))
+        )
+        self._update_custom_sensitivity()
+
+    def _check_custom_dns_servers(self, servers: list[str]) -> list[tuple[str, str]]:
+        """Return list of (server, error) for non-working custom DNS servers."""
+
+        failed: list[tuple[str, str]] = []
+        for server in servers:
+            ok, error = self._test_custom_dns_server(server)
+            if not ok:
+                failed.append((server, error))
+        return failed
+
+    def _test_custom_dns_server(self, server: str, timeout: float = 5.0) -> tuple[bool, str]:
+        """Syntactic-validated IP server actually answers A/AAAA; no system fallback."""
+
+        # 1) existing provider-check path (no system fallback inside check_provider)
+        try:
+            payload = dns.check_provider(
+                dns.CUSTOM_PROVIDER,
+                protocol="plain",
+                test_domain="example.com",
+                timeout=timeout,
+                custom_servers=[server],
+            )
+            if payload.get("ok"):
+                return True, ""
+            first_error = str(payload.get("error") or "provider returned no valid A/AAAA")
+        except Exception as exc:  # noqa: BLE001
+            first_error = str(exc)
+
+        # 2) our own raw mdig/raw-DNS checker against the SAME explicit server
+        #    (not a system-DNS fallback; just a second checker).
+        try:
+            raw = dns.mdig_custom_resolve(["example.com"], server=server, timeout=timeout)
+            if raw.get("ok"):
+                return True, ""
+            second_error = str(raw.get("error") or "mdig returned no valid A/AAAA")
+        except Exception as exc:  # noqa: BLE001
+            second_error = str(exc)
+
+        return False, f"{first_error}; {second_error}"
 
     def _dns_routing_text(self) -> str:
         return dns.read_help_text("dns-routing.md") or _(

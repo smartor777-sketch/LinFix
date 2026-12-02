@@ -5,7 +5,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from gi.repository import Gtk
+from gi.repository import Gdk, Gtk
 
 from ... import api, hostlist
 from ..i18n import _
@@ -349,7 +349,19 @@ class HostlistScreen:
             second.format_secondary_text(
                 _("Это второй и последний вопрос. Отмена — безопасный выбор.")
             )
-            confirmed = second.run() == Gtk.ResponseType.OK
+            second.set_resizable(True)
+            # Окно ошибки тоже должно уметь копировать текст.
+            second.add_button(_("Копировать"), Gtk.ResponseType.APPLY)
+            second_text = _("Точно удалить? Telegram-прокси сломается\n\nЭто второй и последний вопрос. Отмена — безопасный выбор.")
+            confirmed = False
+            while True:
+                response = second.run()
+                if response == Gtk.ResponseType.APPLY:
+                    clipboard = Gtk.Clipboard.get_for_display(Gdk.Display.get_default(), Gdk.SELECTION_CLIPBOARD)
+                    clipboard.set_text(second_text, len(second_text.encode("utf-8")))
+                    continue
+                confirmed = response == Gtk.ResponseType.OK
+                break
             second.destroy()
             if not confirmed:
                 return

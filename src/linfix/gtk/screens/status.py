@@ -237,7 +237,7 @@ class StatusScreen:
             if not quiet:
                 self.check_button.set_sensitive(True)
                 self.check_button.set_label(_("Проверить обновления"))
-                common.toast(self.app, _("Не удалось проверить обновления: {err}").format(err=exc))
+                common.error(self.app, _("Не удалось проверить обновления: {err}").format(err=exc))
 
             # Сеть или лимит GitHub — показываем последний известный
             # результат, но явно помечаем, что проверить сейчас не вышло.

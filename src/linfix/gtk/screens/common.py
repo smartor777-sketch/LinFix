@@ -145,13 +145,15 @@ def toast(app, text: str) -> None:
         )
 
 
-def message(app, text: str) -> None:
+def message(app, text: str, *, message_type: "Gtk.MessageType" = None) -> None:
     if app.window is None:
         return
+    if message_type is None:
+        message_type = Gtk.MessageType.INFO
     dialog = Gtk.MessageDialog(
         transient_for=app.window,
         flags=Gtk.DialogFlags.MODAL,
-        message_type=Gtk.MessageType.INFO,
+        message_type=message_type,
         buttons=Gtk.ButtonsType.OK,
         text=text,
     )
@@ -169,6 +171,12 @@ def message(app, text: str) -> None:
     dialog.destroy()
     if copied:
         toast(app, _("Текст скопирован"))
+
+
+def error(app, text: str) -> None:
+    """Error window with a Copy-text button; never hides the error text."""
+
+    message(app, text, message_type=Gtk.MessageType.ERROR)
 
 
 def screen_box(title: str, *children: Gtk.Widget, spacing: int = 12, margin: int = 16) -> Gtk.Box:

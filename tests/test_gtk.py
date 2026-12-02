@@ -336,6 +336,74 @@ class AppTests(unittest.TestCase):
         app.window.destroy()
 
 
+class CustomDnsSaveTests(unittest.TestCase):
+    def _screen(self):
+        from linfix.gtk.app import NetFixApp
+        app = NetFixApp()
+        app.do_activate()
+        screen = app.window.screens["dns"]
+        return app, screen
+
+    def test_common_error_window_has_copy(self) -> None:
+        from linfix.gtk.screens import common
+        seen = {}
+        orig = common.message
+        def fake_message(app, text, *, message_type=None):
+            seen["text"] = text
+            seen["message_type"] = message_type
+        with patch.object(common, "message", fake_message):
+            common.error(object(), "boom")
+        self.assertEqual(seen["text"], "boom")
+        self.assertEqual(seen["message_type"], Gtk.MessageType.ERROR)
+
+    def test_invalid_custom_dns_shows_copyable_error_and_does_not_save(self) -> None:
+        from linfix.gtk.screens import dns as _dns_mod  # noqa
+        app, screen = self._screen()
+        screen.provider_combo.set_active_id(screen and __import__("linfix.dns", fromlist=["dns"]).CUSTOM_PROVIDER)
+        screen.custom_entry.set_text("not-an-ip-address")
+        with patch("linfix.gtk.screens.common.error") as err, patch.object(app, "window", app.window), \
+                patch("linfix.api.set_dns_config") as setcfg:
+            screen.save_custom_dns()
+        err.assert_called()
+        self.assertIn("DNS", err.call_args.args[1])
+        setcfg.assert_not_called()
+        app.window.destroy()
+
+    def test_working_custom_dns_is_checked_then_saved(self) -> None:
+        app, screen = self._screen()
+        from linfix import dns as ldns
+        screen.provider_combo.set_active_id(ldns.CUSTOM_PROVIDER)
+        screen.custom_entry.set_text("1.1.1.1 8.8.8.8")
+        with patch.object(screen, "_test_custom_dns_server", return_value=(True, "")), \
+                patch("linfix.api.set_dns_config", return_value=(app.__class__ and 0, {"ok": True})) as setcfg, \
+                patch("linfix.api.EXIT_OK", 0), \
+                patch("linfix.gtk.screens.common.error") as err, \
+                patch("linfix.gtk.screens.common.toast"):
+            screen.save_custom_dns()
+        err.assert_not_called()
+        args = setcfg.call_args.args[0]
+        self.assertEqual(args["provider"], ldns.CUSTOM_PROVIDER)
+        self.assertEqual(args["custom_servers"], ["1.1.1.1", "8.8.8.8"])
+        self.assertEqual(args["scope"], "zapret_only")
+        self.assertFalse(args["apply_all"])
+        self.assertEqual(args["mode"], "custom")
+        app.window.destroy()
+
+    def test_nonworking_custom_dns_shows_error_and_does_not_save(self) -> None:
+        app, screen = self._screen()
+        from linfix import dns as ldns
+        screen.provider_combo.set_active_id(ldns.CUSTOM_PROVIDER)
+        screen.custom_entry.set_text("203.0.113.9")
+        with patch.object(screen, "_test_custom_dns_server", return_value=(False, "timeout/no route")), \
+                patch("linfix.api.set_dns_config") as setcfg, \
+                patch("linfix.gtk.screens.common.error") as err:
+            screen.save_custom_dns()
+        err.assert_called()
+        self.assertIn("timeout", err.call_args.args[1])
+        setcfg.assert_not_called()
+        app.window.destroy()
+
+
 if __name__ == "__main__":
     unittest.main()
 

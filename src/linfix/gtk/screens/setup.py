@@ -99,7 +99,7 @@ class SetupScreen:
         self.b_next.set_sensitive(True)
         self.b_back.set_sensitive(True)
         self._update_ui()
-        common.toast(self.app, _("Ошибка: {detail}").format(detail=exc))
+        common.error(self.app, _("Ошибка: {detail}").format(detail=exc))
 
     def _step_done(self, result) -> None:
         ok, detail = True, ""
@@ -122,7 +122,7 @@ class SetupScreen:
         else:
             # Остаёмся на шаге: можно повторить или уйти «Назад».
             self._update_ui()
-            common.toast(self.app, _("Ошибка: {detail}").format(detail=detail or _("см. Логи")))
+            common.error(self.app, _("Ошибка: {detail}").format(detail=detail or _("см. Логи")))
 
     def _update_ui(self) -> None:
         if self.idx >= len(self.steps):
