@@ -30,6 +30,12 @@ class DnsScreen:
         self.provider_combo.set_hexpand(False)
         self.provider_combo.set_halign(Gtk.Align.START)
         self.provider_combo.set_size_request(360, -1)
+        # Не давать popup'у считать natural width/height до первого scroll.
+        try:
+            self.provider_combo.set_popup_fixed_width(True)
+            self.provider_combo.set_wrap_width(1)
+        except (AttributeError, TypeError):
+            pass
         self.provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS (не менять)"))
         for provider in dns.KNOWN_PROVIDERS:
             self.provider_combo.append(provider.id, provider.name)
