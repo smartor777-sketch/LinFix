@@ -55,9 +55,7 @@ class DnsScreen:
         common.pack(self.box, self.scope_label)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
-        self.save_button = common.button(_("Сохранить DNS"), lambda _: self.save(), css_class="save-button")
         self.test_button = common.button(_("Проверка работоспособности DNS провайдеров"), lambda _: self.test_zapret_only())
-        common.pack(buttons, self.save_button)
         common.pack(buttons, self.test_button)
         common.pack(self.box, buttons)
 
