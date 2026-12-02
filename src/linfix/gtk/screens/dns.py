@@ -13,7 +13,7 @@ from . import common
 class DnsScreen:
     def __init__(self, app) -> None:
         self.app = app
-        self.box = common.screen_box(_("DNS"), spacing=8)
+        self.box = common.screen_box(_("Проверка DNS провайдеров"), spacing=8)
 
         self.hint = common.label(
             _(
@@ -63,7 +63,7 @@ class DnsScreen:
         common.pack(self.box, self.status)
 
         # Неинтуитивные детали: отдельные ❓-popovers, как Guard/QUIC-off.
-        self.help_title = common.label(_("Проверка DNS провайдеров"), css_class="section-title")
+        self.help_title = common.label(_("Пояснения"), css_class="section-title")
         common.pack(self.box, self.help_title)
         help_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
 
