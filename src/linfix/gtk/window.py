@@ -195,6 +195,16 @@ switch slider {
     background-color: transparent;
     color: @theme_text_color;
 }
+#dns-provider-list-help-scroll {
+    background-image: none;
+    background-color: transparent;
+    border: none;
+}
+#dns-provider-list-help-label {
+    background-image: none;
+    background-color: transparent;
+    color: @theme_text_color;
+}
 
 /* Кнопка сохранения настроек: компактная, по центру, заметная. */
 .save-button {

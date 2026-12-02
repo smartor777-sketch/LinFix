@@ -190,6 +190,51 @@ class DnsScreen:
         protocol_row.pack_start(self.protocol_info_button, False, False, 0)
         common.pack(help_box, protocol_row)
 
+        provider_list_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        provider_list_label = Gtk.Label(label=_("Информация о провайдерах DNS"), halign=Gtk.Align.START)
+        self.provider_list_info_button = Gtk.Button(label="❓")
+        self.provider_list_info_button.set_tooltip_text(_("Информация о провайдерах DNS"))
+        self.provider_list_info_popover = Gtk.Popover()
+        self.provider_list_info_popover.set_relative_to(self.provider_list_info_button)
+        provider_list_label_widget = Gtk.Label()
+        provider_list_label_widget.set_xalign(0.0)
+        provider_list_label_widget.set_yalign(0.0)
+        provider_list_label_widget.set_line_wrap(True)
+        provider_list_label_widget.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        provider_list_label_widget.set_width_chars(0)
+        provider_list_label_widget.set_max_width_chars(72)
+        provider_list_label_widget.set_hexpand(True)
+        provider_list_label_widget.set_halign(Gtk.Align.FILL)
+        provider_list_label_widget.set_selectable(False)
+        provider_list_label_widget.set_can_focus(False)
+        provider_list_label_widget.set_name("dns-provider-list-help-label")
+        provider_list_label_widget.set_markup(_markdown_to_pango(self._dns_providers_text()))
+        provider_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        provider_list_box.set_margin_start(12)
+        provider_list_box.set_margin_end(12)
+        provider_list_box.set_margin_top(12)
+        provider_list_box.set_margin_bottom(12)
+        provider_list_box.set_size_request(560, -1)
+        provider_list_box.pack_start(provider_list_label_widget, True, True, 0)
+        provider_list_scrolled = Gtk.ScrolledWindow()
+        provider_list_scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.ALWAYS)
+        provider_list_scrolled.set_shadow_type(Gtk.ShadowType.NONE)
+        provider_list_scrolled.set_overlay_scrolling(False)
+        provider_list_scrolled.set_name("dns-provider-list-help-scroll")
+        provider_list_scrolled.set_min_content_width(580)
+        provider_list_scrolled.set_max_content_width(680)
+        provider_list_scrolled.set_min_content_height(320)
+        provider_list_scrolled.set_max_content_height(420)
+        provider_list_scrolled.set_size_request(600, 360)
+        provider_list_scrolled.add(provider_list_box)
+        self.provider_list_info_popover.set_size_request(640, 420)
+        self.provider_list_info_popover.add(provider_list_scrolled)
+        provider_list_scrolled.show_all()
+        self.provider_list_info_button.connect("clicked", self._show_provider_list_info)
+        provider_list_row.pack_start(provider_list_label, False, False, 0)
+        provider_list_row.pack_start(self.provider_list_info_button, False, False, 0)
+        common.pack(help_box, provider_list_row)
+
         common.pack(self.box, help_box)
 
         self._update_custom_sensitivity()
@@ -318,6 +363,14 @@ class DnsScreen:
 
     def _show_protocol_info(self, _button=None) -> None:
         self.protocol_info_popover.popup()
+
+    def _dns_providers_text(self) -> str:
+        return dns.read_help_text("dns-providers.md") or _(
+            "Cloudflare, Google, Quad9, AdGuard, OpenDNS, Yandex, Comss.one, Xbox DNS, WLRus, GeoHide, AstraCat, Dagami, NullsProxy; no system DNS changes."
+        )
+
+    def _show_provider_list_info(self, _button=None) -> None:
+        self.provider_list_info_popover.popup()
 
     def test_specific_target(self) -> None:
         try:
