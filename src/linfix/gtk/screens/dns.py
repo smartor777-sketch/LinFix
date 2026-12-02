@@ -56,7 +56,7 @@ class DnsScreen:
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
         self.save_button = common.button(_("Сохранить DNS"), lambda _: self.save(), css_class="save-button")
-        self.test_button = common.button(_("Проверить только Zapret-список"), lambda _: self.test_zapret_only())
+        self.test_button = common.button(_("Проверка работоспособности DNS провайдеров"), lambda _: self.test_zapret_only())
         common.pack(buttons, self.save_button)
         common.pack(buttons, self.test_button)
         common.pack(self.box, buttons)
@@ -153,7 +153,7 @@ class DnsScreen:
         self.custom_entry.set_text(" ".join(dns_cfg.custom_servers))
         self._update_custom_sensitivity()
 
-    def save(self) -> None:
+    def save(self) -> bool:
         provider_id = self.provider_combo.get_active_id() or dns.SYSTEM_PROVIDER
         if provider_id == dns.SYSTEM_PROVIDER:
             changes = {"mode": "system", "provider": "cloudflare", "scope": "zapret_only", "apply_all": False}
@@ -164,10 +164,10 @@ class DnsScreen:
                     custom_servers = dns.parse_servers(self.custom_entry.get_text().replace("\n", " "))
                 except ValueError as exc:
                     common.message(self.app, str(exc))
-                    return
+                    return False
                 if not custom_servers:
                     common.message(self.app, _("Укажите хотя бы один DNS-сервер IPv4/IPv6; system-DNS fallback запрещён"))
-                    return
+                    return False
             changes = {
                 "mode": "custom",
                 "provider": provider_id,
@@ -178,7 +178,7 @@ class DnsScreen:
         code, payload = api.set_dns_config(changes)
         if code != api.EXIT_OK or payload.get("ok") is False:
             common.message(self.app, str(payload.get("error") or _("Ошибка сохранения DNS")))
-            return
+            return False
         try:
             from ...config import load_config
             self.app.cfg = load_config()
@@ -186,10 +186,11 @@ class DnsScreen:
             pass
         common.toast(self.app, _("DNS-настройки сохранены"))
         self.status.set_text(_("Сохранено. Системный DNS не менялся."))
+        return True
 
     def _what_checked_text(self) -> str:
         return _(
-            "Кнопка «Проверить только Zapret-список» вызывает api.zapret_dns_preflight.\n\n"
+            "Кнопка «Проверка работоспособности DNS провайдеров» вызывает api.zapret_dns_preflight.\n\n"
             "Что проверяется:\n"
             "• текущий Zapret hostlist target; максимум 20 доменов; timeout 5 с;\n"
             "• DNS-резолвинг домена в хотя бы один валидный IPv4/IPv6 адрес;\n"
@@ -229,6 +230,9 @@ class DnsScreen:
         self.fail_info_popover.popup()
 
     def test_zapret_only(self) -> None:
+        # Проверять текущий выбор UI, а не stale app.cfg; сохранить явно с теми же правилами.
+        if not self.save():
+            return
         self.test_button.set_sensitive(False)
 
         def job():
@@ -243,6 +247,11 @@ class DnsScreen:
             lines = [
                 _("Zapret-only DNS: {ok}/{total}").format(ok=payload.get("ok_count", 0), total=payload.get("total", 0)),
                 _("system_dns_changed=false, nfqws2_changed=false, tgwsproxy_changed=false"),
+                _("mode={mode}, provider={provider}, effective_servers={servers}").format(
+                    mode=payload.get("dns_mode"),
+                    provider=payload.get("dns_provider"),
+                    servers=", ".join(str(x) for x in payload.get("effective_servers") or []) or _("system DNS"),
+                ),
             ]
             for item in list(payload.get("results") or [])[:10]:
                 addresses = ",".join(str(a) for a in item.get("addresses") or [])

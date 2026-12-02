@@ -1085,4 +1085,5 @@ class DnsInfoTests(unittest.TestCase):
         self.assertIn("_domainkey.youtube.com", fail)
         self.assertIn("nfqws2", fail)
         self.assertIn("system_dns_changed=false", checked)
+        self.assertEqual(screen.test_button.get_label(), "Проверка работоспособности DNS провайдеров")
         app.window.destroy()
