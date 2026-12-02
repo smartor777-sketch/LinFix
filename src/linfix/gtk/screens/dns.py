@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from gi.repository import Gtk
+from gi.repository import Gtk, Pango
 
 from ... import api, dns
 from ..i18n import _
@@ -149,16 +149,36 @@ class DnsScreen:
         self.protocol_info_button.set_tooltip_text(_("Что такое plain DNS, DoT и DoH?"))
         self.protocol_info_popover = Gtk.Popover()
         self.protocol_info_popover.set_relative_to(self.protocol_info_button)
-        protocol_info_label = common.label(self._dns_protocols_text(), wrap=True)
-        protocol_info_label.set_max_width_chars(90)
+        protocol_info_label = Gtk.Label()
+        protocol_info_label.set_xalign(0.0)
+        protocol_info_label.set_yalign(0.0)
+        protocol_info_label.set_line_wrap(True)
+        protocol_info_label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        protocol_info_label.set_width_chars(72)
+        protocol_info_label.set_max_width_chars(72)
+        protocol_info_label.set_selectable(True)
+        protocol_info_label.set_markup(_markdown_to_pango(self._dns_protocols_text()))
         protocol_info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         protocol_info_box.set_margin_start(12)
         protocol_info_box.set_margin_end(12)
         protocol_info_box.set_margin_top(12)
         protocol_info_box.set_margin_bottom(12)
-        protocol_info_box.pack_start(protocol_info_label, False, False, 0)
-        self.protocol_info_popover.add(protocol_info_box)
-        protocol_info_box.show_all()
+        protocol_info_box.set_size_request(560, -1)
+        protocol_info_box.pack_start(protocol_info_label, True, True, 0)
+        protocol_info_scrolled = Gtk.ScrolledWindow()
+        protocol_info_scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.ALWAYS)
+        protocol_info_scrolled.set_shadow_type(Gtk.ShadowType.IN)
+        protocol_info_scrolled.set_overlay_scrolling(False)
+        protocol_info_scrolled.set_name("dns-protocol-help-scroll")
+        protocol_info_scrolled.set_min_content_width(580)
+        protocol_info_scrolled.set_max_content_width(680)
+        protocol_info_scrolled.set_min_content_height(320)
+        protocol_info_scrolled.set_max_content_height(420)
+        protocol_info_scrolled.set_size_request(600, 360)
+        protocol_info_scrolled.add(protocol_info_box)
+        self.protocol_info_popover.set_size_request(640, 420)
+        self.protocol_info_popover.add(protocol_info_scrolled)
+        protocol_info_scrolled.show_all()
         self.protocol_info_button.connect("clicked", self._show_protocol_info)
         protocol_row.pack_start(protocol_label, False, False, 0)
         protocol_row.pack_start(self.protocol_info_button, False, False, 0)
@@ -385,3 +405,34 @@ class DnsScreen:
 
 
         run_in_thread(job, on_done=done, on_error=failed)
+
+
+def _markdown_to_pango(text: str) -> str:
+    """Small Markdown subset -> Pango markup (GTK3 has no full HTML renderer)."""
+
+    import html
+    import re
+
+    output: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            output.append("")
+            continue
+        escaped = html.escape(line, quote=False)
+        escaped = re.sub(r"`([^`]+)`", r"<tt>\1</tt>", escaped)
+        escaped = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", escaped)
+        if line.startswith("### "):
+            output.append(f"<b>{html.escape(line[4:], quote=False)}</b>")
+            continue
+        if line.startswith("## "):
+            output.append(f"<b>{html.escape(line[3:], quote=False)}</b>")
+            continue
+        if line.startswith("# "):
+            output.append(f"<b><span size=\"large\">{html.escape(line[2:], quote=False)}</span></b>")
+            continue
+        if line.startswith("- "):
+            output.append(f"• {escaped[2:]}")
+            continue
+        output.append(escaped)
+    return "\n".join(output)
