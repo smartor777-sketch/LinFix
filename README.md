@@ -8,15 +8,15 @@
 
 ## Как это выглядит
 
-Панель — это одно окно с закреплёнными разделами: **Статус**, **Мастер настройки**,
-**Домены**, **Списки**, **Сайты**, **Диагностика**, **Настройки**, **Логи**.
+Панель — это одно окно с закреплёнными разделами: **Статус**, **Мастер настройки**, **Диагностика**,
+**TgWsProxy**, **Zapret**, **DNS**, **Сайты**, **Настройки**, **Логи**, **Справка**.
 Плюс иконка в трее, которая меняет цвет по состоянию системы.
 
 | Мастер настройки | Настройки |
 |---|---|
 | ![Мастер](docs/screenshot-wizard.png) | ![Настройки](docs/screenshot-settings.png) |
 
-| Домены TgWsProxy | Списки (hostlist) |
+| Домены TgWsProxy (`TgWsProxy`) | Списки доменов Zapret (`Zapret`) |
 |---|---|
 | ![Домены](docs/screenshot-domains.png) | ![Списки](docs/screenshot-hostlist.png) |
 
@@ -347,8 +347,10 @@ linfix guard on|off   # переключить
 ### Из .deb
 
 ```bash
-sudo apt install ./linfix_0.6.43_all.deb
+sudo apt install ./dist/linfix_0.7.17_all.deb
 ```
+
+Packaged artifact in repo: `dist/linfix_0.7.17_all.deb`. Release assets are attached to `v0.7.17`.
 
 Затем запустите **LinFix** из меню (или `linfix-gui`), откройте
 **«Мастер настройки»** и нажимайте «Далее».
@@ -361,7 +363,7 @@ sudo apt install ./linfix_0.6.43_all.deb
 ```bash
 git clone https://github.com/smartor777-sketch/LinFix.git
 cd LinFix
-make test     # 501 тест
+make test     # 576 tests
 make gui      # запуск панели без установки
 make deb      # → dist/linfix_<version>_all.deb
 ```
