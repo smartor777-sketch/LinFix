@@ -51,6 +51,8 @@ class DnsTests(unittest.TestCase):
             dns.effective_servers(DnsConfig(mode="custom", provider="custom", custom_servers=("9.9.9.9",))),
             ["9.9.9.9"],
         )
+        with self.assertRaises(ValueError):
+            dns.effective_servers(DnsConfig(mode="custom", provider="custom", custom_servers=()))
 
     def test_config_roundtrip_and_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

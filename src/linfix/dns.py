@@ -136,8 +136,12 @@ def effective_servers(cfg_dns: DnsConfig) -> list[str]:
         return []
     provider = provider_by_id(cfg_dns.provider)
     if provider is not None and provider.id != CUSTOM_PROVIDER:
-        return [*provider.ipv4, *provider.ipv6]
-    return parse_servers(list(cfg_dns.custom_servers))
+        servers = [*provider.ipv4, *provider.ipv6]
+    else:
+        servers = parse_servers(list(cfg_dns.custom_servers))
+    if not servers:
+        raise ValueError("custom DNS выбран, но DNS-сервер не указан; system-DNS fallback запрещён")
+    return servers
 
 
 def resolve_hostname(hostname: str, server: str, *, timeout: float = 5.0) -> list[str]:

@@ -165,6 +165,9 @@ class DnsScreen:
                 except ValueError as exc:
                     common.message(self.app, str(exc))
                     return
+                if not custom_servers:
+                    common.message(self.app, _("Укажите хотя бы один DNS-сервер IPv4/IPv6; system-DNS fallback запрещён"))
+                    return
             changes = {
                 "mode": "custom",
                 "provider": provider_id,
