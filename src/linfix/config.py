@@ -64,6 +64,17 @@ class GuardConfig:
 
 
 @dataclass(frozen=True)
+class DnsConfig:
+    """Custom DNS for LinFix-only checks; never changes system DNS."""
+
+    mode: str = "system"  # system|custom
+    provider: str = "cloudflare"  # known provider id or custom
+    custom_servers: tuple[str, ...] = ()
+    scope: str = "zapret_only"  # safe Zapret-only scope: only LinFix checks for Zapret domains
+    apply_all: bool = False  # reserved; this scope does not change system DNS or nfqws2
+
+
+@dataclass(frozen=True)
 class BlockcheckConfig:
     """Домены для подбора стратегий через blockcheck2."""
 
@@ -96,6 +107,7 @@ class Config:
     tgws: TgwsConfig = field(default_factory=TgwsConfig)
     lists: ListsConfig = field(default_factory=ListsConfig)
     guard: GuardConfig = field(default_factory=GuardConfig)
+    dns: DnsConfig = field(default_factory=DnsConfig)
     blockcheck: BlockcheckConfig = field(default_factory=BlockcheckConfig)
     profiles: ProfilesConfig = field(default_factory=ProfilesConfig)
     source: Path | None = None
@@ -133,6 +145,15 @@ def _get_typed(
             f"[{section_name}] {key}: ожидался {expected.__name__}, получено {type(value).__name__}"
         )
     return value
+
+
+def _custom_servers(section: dict[str, Any], default: tuple[str, ...], warnings: list[str]) -> tuple[str, ...]:
+    if "custom_servers" not in section:
+        return default
+    value = section["custom_servers"]
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ConfigError("[dns] custom_servers: ожидался список строк")
+    return tuple(item.strip() for item in value if item.strip())
 
 
 def _warn_unknown(section: dict[str, Any], section_name: str, known: set[str], warnings: list[str]) -> None:
@@ -266,6 +287,7 @@ def load_config(path: str | Path | None = None) -> Config:
     tgws_raw = _expect_section(raw, "tgws")
     lists_raw = _expect_section(raw, "lists")
     guard_raw = _expect_section(raw, "guard")
+    dns_raw = _expect_section(raw, "dns")
     blockcheck_raw = _expect_section(raw, "blockcheck")
     profiles_raw = _expect_section(raw, "profiles")
 
@@ -284,9 +306,10 @@ def load_config(path: str | Path | None = None) -> Config:
     )
     _warn_unknown(lists_raw, "lists", {"cf_domains_url", "update_days", "marker"}, warnings)
     _warn_unknown(guard_raw, "guard", {"enabled", "window_seconds", "error_threshold", "tgws_watchdog"}, warnings)
+    _warn_unknown(dns_raw, "dns", {"mode", "provider", "custom_servers", "scope", "apply_all"}, warnings)
     _warn_unknown(blockcheck_raw, "blockcheck", {"domains"}, warnings)
     _warn_unknown(profiles_raw, "profiles", {"enabled"}, warnings)
-    for key in sorted(set(raw) - {"general", "zapret", "tgws", "lists", "guard", "blockcheck", "profiles"}):
+    for key in sorted(set(raw) - {"general", "zapret", "tgws", "lists", "guard", "dns", "blockcheck", "profiles"}):
         warnings.append(f"неизвестная секция [{key}] — игнорируется")
 
     general_defaults = GeneralConfig()
@@ -294,6 +317,7 @@ def load_config(path: str | Path | None = None) -> Config:
     tgws_defaults = TgwsConfig()
     lists_defaults = ListsConfig()
     guard_defaults = GuardConfig()
+    dns_defaults = DnsConfig()
     blockcheck_defaults = BlockcheckConfig()
     profiles_defaults = ProfilesConfig()
 
@@ -337,6 +361,13 @@ def load_config(path: str | Path | None = None) -> Config:
         tgws_watchdog=_get_typed(
             guard_raw, "guard", "tgws_watchdog", guard_defaults.tgws_watchdog, warnings
         ),
+    )
+    dns = DnsConfig(
+        mode=_get_typed(dns_raw, "dns", "mode", dns_defaults.mode, warnings),
+        provider=_get_typed(dns_raw, "dns", "provider", dns_defaults.provider, warnings),
+        custom_servers=_custom_servers(dns_raw, dns_defaults.custom_servers, warnings),
+        scope=_get_typed(dns_raw, "dns", "scope", dns_defaults.scope, warnings),
+        apply_all=_get_typed(dns_raw, "dns", "apply_all", dns_defaults.apply_all, warnings),
     )
     raw_domains = blockcheck_raw.get("domains")
     blockcheck_domains = blockcheck_defaults.domains
@@ -399,6 +430,7 @@ def load_config(path: str | Path | None = None) -> Config:
         tgws=tgws,
         lists=lists,
         guard=guard,
+        dns=dns,
         blockcheck=blockcheck,
         profiles=profiles,
         source=config_path,

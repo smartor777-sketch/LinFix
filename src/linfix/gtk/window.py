@@ -8,6 +8,7 @@ from .. import __version__
 from .i18n import _
 from .screens import (
     DoctorScreen,
+    DnsScreen,
     DomainsScreen,
     HelpScreen,
     HostlistScreen,
@@ -24,6 +25,7 @@ PAGES: list[tuple[str, str]] = [
     ("doctor", _("Диагностика")),
     ("domains", _("TgWsProxy")),
     ("hostlist", _("Zapret")),
+    ("dns", _("DNS")),
     ("sitecheck", _("Сайты")),
     ("settings", _("Настройки")),
     ("logs", _("Логи")),
@@ -397,6 +399,7 @@ class NetFixWindow(Gtk.ApplicationWindow):
             DoctorScreen,
             DomainsScreen,
             HostlistScreen,
+            DnsScreen,
             SiteCheckScreen,
             SettingsScreen,
             LogsScreen,

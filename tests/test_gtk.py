@@ -60,10 +60,11 @@ class AppTests(unittest.TestCase):
         app.do_activate()
         self.assertIsNotNone(app.window)
         self.assertIsNotNone(app.tray)
-        self.assertEqual(app.window.notebook.get_n_pages(), 9)
+        self.assertEqual(app.window.notebook.get_n_pages(), 10)
         self.assertEqual(
             sorted(app.window.screens),
             [
+                "dns",
                 "doctor",
                 "domains",
                 "help",
@@ -148,6 +149,7 @@ class AppTests(unittest.TestCase):
                 "Диагностика",
                 "TgWsProxy",
                 "Zapret",
+                "DNS",
                 "Сайты",
                 "Настройки",
                 "Логи",
@@ -1062,3 +1064,71 @@ class LayoutOverflowTests(unittest.TestCase):
         screen = app.window.screens["domains"]
         self.assertIsInstance(screen.buttons, Gtk.FlowBox)
         app.window.destroy()
+
+
+class DnsInfoTests(unittest.TestCase):
+    def test_dns_popover_explanations(self) -> None:
+        from linfix.gtk.app import NetFixApp
+
+        app = NetFixApp()
+        app.do_activate()
+        screen = app.window.screens["dns"]
+        self.assertIsInstance(screen.checked_info_button, Gtk.Button)
+        self.assertIsInstance(screen.fail_info_button, Gtk.Button)
+        self.assertEqual(screen.checked_info_button.get_label(), "❓")
+        self.assertEqual(screen.fail_info_button.get_label(), "❓")
+        checked = screen._what_checked_text()
+        fail = screen._fail_text()
+        self.assertIn("Что проверяется", checked)
+        self.assertIn("A + AAAA", checked)
+        self.assertIn("НЕ обязательно значит", fail)
+        self.assertIn("_domainkey.youtube.com", fail)
+        self.assertIn("nfqws2", fail)
+        self.assertIn("system_dns_changed=false", checked)
+        self.assertEqual(screen.test_button.get_label(), "Проверка DNS провайдера")
+        self.assertEqual(screen.help_title.get_text(), "Пояснения")
+        children = screen.box.get_children()
+        self.assertTrue(any(isinstance(c, Gtk.Label) and c.get_text() == "Проверка DNS провайдеров" and c.get_style_context().has_class("screen-title") for c in children))
+        app.window.destroy()
+
+
+class MessageCopyTests(unittest.TestCase):
+    def test_message_has_copy_button_and_copies_text(self) -> None:
+        from linfix.gtk.screens import common
+
+        instances = []
+
+        class FakeDialog:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+                self.buttons = []
+                self.destroyed = False
+                self._responses = iter([Gtk.ResponseType.APPLY, Gtk.ResponseType.OK])
+                instances.append(self)
+
+            def add_button(self, label, response):
+                self.buttons.append((label, response))
+
+            def run(self):
+                return next(self._responses)
+
+            def destroy(self):
+                self.destroyed = True
+
+        class FakeClipboard:
+            def __init__(self):
+                self.copied = None
+
+            def set_text(self, text, length):
+                self.copied = (text, length)
+
+        app = type("App", (), {})()
+        app.window = type("Window", (), {"statusbar": type("Status", (), {"push": lambda *a, **k: None, "get_context_id": lambda *a: 0})()})()
+        clipboard = FakeClipboard()
+        with patch.object(common.Gtk, "MessageDialog", FakeDialog), patch.object(common.Gtk.Clipboard, "get_for_display", return_value=clipboard):
+            common.message(app, "Ошибка теста ✓")
+
+        dialog = instances[0]
+        self.assertIn(("Копировать", Gtk.ResponseType.APPLY), dialog.buttons)
+        self.assertTrue(dialog.destroyed)
+        self.assertEqual(clipboard.copied, ("Ошибка теста ✓", len("Ошибка теста ✓".encode("utf-8"))))

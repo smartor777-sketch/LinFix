@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import dns as dns_mod
 from . import profiles, state, tgws, util, zapret
 from .cfdomains import is_valid_domain, merge_hostlist_file, normalize_domain
 from .config import (
@@ -46,6 +47,7 @@ ALLOWED_SYSCTLS = {"net.ipv4.tcp_mtu_probing"}
 DEFAULT_ZAPRET2_GIT_URL = "https://github.com/bol-van/zapret2"
 ALLOWED_ACTIONS = {
     "config.general",
+    "config.dns",
     "config.guard",
     "config.guard.watchdog",
     "config.blockcheck",
@@ -373,6 +375,43 @@ def action_config_guard_watchdog(args: argparse.Namespace) -> tuple[int, dict[st
                 util.restore_file(backup, target)
             raise HelperError("не удалось изменить [guard] tgws_watchdog")
     return 0, {"ok": True, "path": str(target), "tgws_watchdog": want, **meta}
+
+
+def action_config_dns(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    key = (args.key or "").strip()
+    value = (args.value or "").strip()
+    if key not in {"mode", "provider", "custom_servers", "scope", "apply_all"}:
+        raise HelperError(f"config.dns: неподдерживаемый ключ {key!r}")
+    if key == "mode" and value not in dns_mod.DNS_MODES:
+        raise HelperError("config.dns: mode должен быть system|custom")
+    if key == "scope" and value != "zapret_only":
+        raise HelperError("config.dns: scope должен быть zapret_only")
+    if key == "apply_all" and value not in {"true", "false"}:
+        raise HelperError("config.dns: apply_all должен быть true/false")
+    if key == "provider" and value not in {p.id for p in dns_mod.KNOWN_PROVIDERS} | {dns_mod.CUSTOM_PROVIDER}:
+        raise HelperError(f"config.dns: неизвестный provider {value!r}")
+    if key == "custom_servers":
+        try:
+            servers = dns_mod.parse_servers(value.replace("\n", " "))
+        except ValueError as exc:
+            raise HelperError(str(exc)) from exc
+        value = json.dumps(servers)
+    target = validate_path(args.config or str(DEFAULT_CONFIG_PATH), must_exist=False)
+    existed = target.exists()
+    text = target.read_text(encoding="utf-8", errors="replace") if existed else ""
+    new_text = dns_mod.set_dns_setting(text, key, value if key == "custom_servers" else json.dumps(value) if key in {"mode", "provider", "scope"} else value)
+    meta = _apply_guard_text(target, new_text, existed)
+    if meta["changed"]:
+        try:
+            updated = load_config(target)
+        except ConfigError as exc:
+            backup = Path(meta["backup"]) if meta["backup"] else None
+            if backup is not None:
+                util.restore_file(backup, target)
+            elif target.exists():
+                target.unlink()
+            raise HelperError(f"после правки конфиг некорректен: {exc}") from exc
+    return 0, {"ok": True, "key": key, "value": value, **meta}
 
 
 def action_config_general(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
@@ -1667,6 +1706,8 @@ def main(argv: list[str] | None = None) -> int:
             code, payload = action_config_guard_watchdog(args)
         elif args.action == "config.general":
             code, payload = action_config_general(args)
+        elif args.action == "config.dns":
+            code, payload = action_config_dns(args)
         elif args.action == "config.blockcheck":
             code, payload = action_config_blockcheck(args)
         elif args.action == "net.clear_ipv6_blackholes":

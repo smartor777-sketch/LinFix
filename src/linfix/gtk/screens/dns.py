@@ -1,0 +1,355 @@
+"""Раздел DNS: safe custom DNS for Zapret-only LinFix checks."""
+
+from __future__ import annotations
+
+from gi.repository import Gtk
+
+from ... import api, dns
+from ..i18n import _
+from ..worker import run_in_thread
+from . import common
+
+
+class DnsScreen:
+    def __init__(self, app) -> None:
+        self.app = app
+        self.box = common.screen_box(_("Проверка DNS провайдеров"), spacing=8)
+
+        self.hint = common.label(
+            _(
+                "Custom DNS применяется только к собственным проверкам LinFix "
+                "для доменов из списка Zapret; это подраздел проверки DNS-провайдеров. "
+                "Системный DNS Linux, nfqws2, mdig, systemd-resolved, NetworkManager и TgWsProxy не меняются."
+            ),
+            wrap=True,
+            css_class="hint-italic",
+        )
+        common.pack(self.box, self.hint)
+
+        self.provider_combo = Gtk.ComboBoxText()
+        self.provider_combo.set_hexpand(False)
+        self.provider_combo.set_halign(Gtk.Align.START)
+        self.provider_combo.set_size_request(360, -1)
+        # Не давать popup'у считать natural width/height до первого scroll.
+        try:
+            self.provider_combo.set_popup_fixed_width(True)
+            self.provider_combo.set_wrap_width(1)
+        except (AttributeError, TypeError):
+            pass
+        self.provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS"))
+        for provider in dns.KNOWN_PROVIDERS:
+            self.provider_combo.append(provider.id, provider.name)
+        self.provider_combo.append(dns.CUSTOM_PROVIDER, _("Свой DNS-сервер (IPv4/IPv6)"))
+        self.provider_combo.set_active_id(dns.SYSTEM_PROVIDER)
+        self.provider_combo.connect("changed", lambda *_: self._update_custom_sensitivity())
+        common.pack(self.box, self.provider_combo)
+
+        self.provider_info = common.label("", wrap=True)
+        common.pack(self.box, self.provider_info)
+
+        self.custom_entry = common.entry()
+        self.custom_entry.set_placeholder_text(_("DNS-серверы IPv4/IPv6 через пробел/запятую/новую строку"))
+        self.custom_entry.set_hexpand(False)
+        self.custom_entry.set_halign(Gtk.Align.START)
+        self.custom_entry.set_size_request(420, -1)
+        common.pack(self.box, self.custom_entry)
+
+        self.scope_label = common.label(
+            _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
+            wrap=True,
+        )
+        common.pack(self.box, self.scope_label)
+
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
+        self.test_button = common.button(_("Проверка DNS провайдера"), lambda _: self.test_zapret_only())
+        common.pack(buttons, self.test_button)
+        self.max_combo = Gtk.ComboBoxText()
+        self.max_combo.set_hexpand(False)
+        self.max_combo.set_halign(Gtk.Align.START)
+        self.max_combo.set_size_request(120, -1)
+        for value in ("5", "10", "20"):
+            self.max_combo.append(value, _("макс. {n}").format(n=value))
+        self.max_combo.set_active_id("20")
+        common.pack(buttons, self.max_combo)
+        common.pack(self.box, buttons)
+
+        # Prototype provider check on one explicit test target; not limited to Zapret.
+        specific_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
+        self.test_domain_entry = common.entry("example.com")
+        self.test_domain_entry.set_placeholder_text(_("example.com / youtube.com / googlevideo.com / конкретный адрес"))
+        self.test_domain_entry.set_hexpand(False)
+        self.test_domain_entry.set_size_request(300, -1)
+        self.protocol_combo = Gtk.ComboBoxText()
+        self.protocol_combo.set_hexpand(False)
+        self.protocol_combo.set_halign(Gtk.Align.START)
+        self.protocol_combo.set_size_request(130, -1)
+        self.protocol_combo.append("plain", _("plain DNS"))
+        self.protocol_combo.append("dot", _("DoT"))
+        self.protocol_combo.append("doh", _("DoH"))
+        self.protocol_combo.set_active_id("plain")
+        self.specific_test_button = common.button(_("Тестировать конкретный адрес"), lambda _: self.test_specific_target())
+        common.pack(specific_row, self.test_domain_entry)
+        common.pack(specific_row, self.protocol_combo)
+        common.pack(specific_row, self.specific_test_button)
+        common.pack(self.box, specific_row)
+
+        self.status = common.label("", wrap=True)
+        common.pack(self.box, self.status)
+
+        # Неинтуитивные детали: отдельные ❓-popovers, как Guard/QUIC-off.
+        self.help_title = common.label(_("Пояснения"), css_class="section-title")
+        common.pack(self.box, self.help_title)
+        help_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+
+        checked_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        checked_label = Gtk.Label(label=_("1) Что проверяется"), halign=Gtk.Align.START)
+        self.checked_info_button = Gtk.Button(label="❓")
+        self.checked_info_button.set_tooltip_text(_("Что проверяется?"))
+        self.checked_info_popover = Gtk.Popover()
+        self.checked_info_popover.set_relative_to(self.checked_info_button)
+        checked_info_label = common.label(self._what_checked_text(), wrap=True)
+        checked_info_label.set_max_width_chars(80)
+        checked_info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        checked_info_box.set_margin_start(12)
+        checked_info_box.set_margin_end(12)
+        checked_info_box.set_margin_top(12)
+        checked_info_box.set_margin_bottom(12)
+        checked_info_box.pack_start(checked_info_label, False, False, 0)
+        self.checked_info_popover.add(checked_info_box)
+        checked_info_box.show_all()
+        self.checked_info_button.connect("clicked", self._show_checked_info)
+        checked_row.pack_start(checked_label, False, False, 0)
+        checked_row.pack_start(self.checked_info_button, False, False, 0)
+        common.pack(help_box, checked_row)
+
+        fail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        fail_label = Gtk.Label(label=_("2) Что значит FAIL в результате проверки"), halign=Gtk.Align.START)
+        self.fail_info_button = Gtk.Button(label="❓")
+        self.fail_info_button.set_tooltip_text(_("Что значит FAIL?"))
+        self.fail_info_popover = Gtk.Popover()
+        self.fail_info_popover.set_relative_to(self.fail_info_button)
+        fail_info_label = common.label(self._fail_text(), wrap=True)
+        fail_info_label.set_max_width_chars(80)
+        fail_info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        fail_info_box.set_margin_start(12)
+        fail_info_box.set_margin_end(12)
+        fail_info_box.set_margin_top(12)
+        fail_info_box.set_margin_bottom(12)
+        fail_info_box.pack_start(fail_info_label, False, False, 0)
+        self.fail_info_popover.add(fail_info_box)
+        fail_info_box.show_all()
+        self.fail_info_button.connect("clicked", self._show_fail_info)
+        fail_row.pack_start(fail_label, False, False, 0)
+        fail_row.pack_start(self.fail_info_button, False, False, 0)
+        common.pack(help_box, fail_row)
+
+        common.pack(self.box, help_box)
+
+        self._update_custom_sensitivity()
+        self.load()
+
+    def _update_custom_sensitivity(self) -> None:
+        provider_id = self.provider_combo.get_active_id() or dns.SYSTEM_PROVIDER
+        self.custom_entry.set_sensitive(provider_id == dns.CUSTOM_PROVIDER)
+        provider = dns.provider_by_id(provider_id)
+        if provider is None:
+            if provider_id == dns.SYSTEM_PROVIDER:
+                self.provider_info.set_text(_("Использовать текущий системный DNS без изменений."))
+            elif provider_id == dns.CUSTOM_PROVIDER:
+                self.provider_info.set_text(_("Введите DNS-сервер(ы) IPv4/IPv6. Не используется raw-вывод/сохранение системного resolver."))
+            else:
+                self.provider_info.set_text("")
+            return
+        servers = ", ".join([*provider.ipv4, *provider.ipv6]) or "—"
+        self.provider_info.set_text(
+            _("IPv4/IPv6: {servers}\nDoT: {dot}\nDoH: {doh}\n{registration}\n{notes}").format(
+                servers=servers,
+                dot=provider.dot or "—",
+                doh=provider.doh or "—",
+                registration=provider.registration,
+                notes=provider.notes,
+            )
+        )
+
+    def on_shown(self) -> None:
+        self.load()
+
+    def load(self) -> None:
+        dns_cfg = getattr(self.app.cfg, "dns", None)
+        if dns_cfg is None:
+            return
+        provider_id = dns.SYSTEM_PROVIDER if dns_cfg.mode != "custom" else dns_cfg.provider
+        if provider_id not in {dns.SYSTEM_PROVIDER, dns.CUSTOM_PROVIDER, *(p.id for p in dns.KNOWN_PROVIDERS)}:
+            provider_id = dns.CUSTOM_PROVIDER
+        self.provider_combo.set_active_id(provider_id)
+        self.custom_entry.set_text(" ".join(dns_cfg.custom_servers))
+        self._update_custom_sensitivity()
+
+    def save(self) -> bool:
+        provider_id = self.provider_combo.get_active_id() or dns.SYSTEM_PROVIDER
+        if provider_id == dns.SYSTEM_PROVIDER:
+            changes = {"mode": "system", "provider": "cloudflare", "scope": "zapret_only", "apply_all": False}
+        else:
+            custom_servers: list[str] = []
+            if provider_id == dns.CUSTOM_PROVIDER:
+                try:
+                    custom_servers = dns.parse_servers(self.custom_entry.get_text().replace("\n", " "))
+                except ValueError as exc:
+                    common.message(self.app, str(exc))
+                    return False
+                if not custom_servers:
+                    common.message(self.app, _("Укажите хотя бы один DNS-сервер IPv4/IPv6; system-DNS fallback запрещён"))
+                    return False
+            changes = {
+                "mode": "custom",
+                "provider": provider_id,
+                "custom_servers": custom_servers if provider_id == dns.CUSTOM_PROVIDER else [],
+                "scope": "zapret_only",
+                "apply_all": False,
+            }
+        code, payload = api.set_dns_config(changes)
+        if code != api.EXIT_OK or payload.get("ok") is False:
+            common.message(self.app, str(payload.get("error") or _("Ошибка сохранения DNS")))
+            return False
+        try:
+            from ...config import load_config
+            self.app.cfg = load_config()
+        except Exception:
+            pass
+        common.toast(self.app, _("DNS-настройки сохранены"))
+        self.status.set_text(_("Сохранено. Системный DNS не менялся."))
+        return True
+
+    def _what_checked_text(self) -> str:
+        return _(
+            "Кнопка «Проверка DNS провайдера» вызывает api.zapret_dns_preflight.\n\n"
+            "Что проверяется:\n"
+            "• текущий Zapret hostlist target; максимум 20 доменов; timeout 5 с;\n"
+            "• DNS-резолвинг домена в хотя бы один валидный IPv4/IPv6 адрес;\n"
+            "• A + AAAA; current system DNS или выбранный custom DNS;\n"
+            "• custom DNS: `dig @server +short +time=5 +tries=1 +notcp hostname A/AAAA`; "
+            "сначала первый DNS-сервер, затем следующий; no silent system-DNS fallback; `dig` требуется;\n"
+            "• вывод сводки `Zapret-only DNS: ok/total`, `system_dns_changed=false`, `nfqws2_changed=false`, `tgwsproxy_changed=false`, первые 10 строк `OK/FAIL domain address…`.\n\n"
+            "НЕ проверяется:\n"
+            "• TLS/HTTP; `nfqws2`; Zapret-стратегия; TgWsProxy; Telegram end-to-end;\n"
+            "• не меняется system DNS, nfqws2, mdig, systemd-resolved, NetworkManager, TgWsProxy.\n\n"
+            "Фильтры: пустые домены, kws2/kws4, Telegram/CF-прокси, TgWsProxy CF-блок исключаются. "
+            "Реальный nfqws2 по-прежнему использует системный DNS; этот режим не меняет nfqws2."
+        )
+
+    def _fail_text(self) -> str:
+        return _(
+            "`FAIL` для конкретного домена означает: не вернулся ни один валидный IPv4/IPv6 адрес (`A`/`AAAA`).\n\n"
+            "Это НЕ обязательно значит:\n"
+            "• сайт/Telegram заблокирован;\n"
+            "• TLS/H2/`nfqws2`/Zapret-стратегия сломаны;\n"
+            "• домен удалён.\n\n"
+            "Возможные причины:\n"
+            "• нет A/AAAA-записи;\n"
+            "• домен существует только как DNS namespace/селектор, например `_domainkey.youtube.com` (DKIM), но не является сайтом;\n"
+            "• `_domainkey` обычно не имеет A/AAAA; ключи DKIM лежат в `selector._domainkey.domain`;\n"
+            "• custom DNS не ответил/не доступен; `dig` отсутствует; custom DNS no-answer;\n"
+            "• system DNS/search domains/сеть недоступны.\n\n"
+            "Важно для nfqws2 hostlist: если hostlist применяется по именам доменов, само имя может быть полезным даже без A/AAAA. "
+            "`FAIL` относится только к DNS-preflight, не к end-to-end проверке. "
+            "Общий `ok=true` в API не значит, что каждый домен OK: смотрите `ok_count` из `total`."
+        )
+
+    def _show_checked_info(self, _button=None) -> None:
+        self.checked_info_popover.popup()
+
+    def _show_fail_info(self, _button=None) -> None:
+        self.fail_info_popover.popup()
+
+    def test_specific_target(self) -> None:
+        try:
+            if not self.save():
+                return
+        except Exception as exc:  # noqa: BLE001
+            common.message(self.app, _("Ошибка сохранения DNS перед проверкой: {err}").format(err=exc))
+            return
+        test_domain = self.test_domain_entry.get_text().strip() or "example.com"
+        protocol = self.protocol_combo.get_active_id() or "plain"
+        provider_id = self.app.cfg.dns.provider if self.app.cfg.dns.mode == "custom" else dns.SYSTEM_PROVIDER
+        self.specific_test_button.set_sensitive(False)
+        self.status.set_text(_("⏳ Идёт проверка работы DNS…"))
+
+        def job():
+            return api.dns_provider_check(
+                self.app.cfg,
+                provider_id=provider_id,
+                protocol=protocol,
+                test_domain=test_domain,
+            )
+
+        def done(result) -> None:
+            self.specific_test_button.set_sensitive(True)
+            code, payload = result
+            if code != api.EXIT_OK or payload.get("ok") is False:
+                common.message(self.app, str(payload.get("error") or _("Ошибка DNS-проверки")))
+                return
+            addresses = ", ".join(str(a) for a in payload.get("addresses") or [])
+            self.status.set_text(
+                _("OK {domain} [DNS={server}, {protocol}, {ms} ms] {addresses}").format(
+                    domain=payload.get("tested_domain"),
+                    server=payload.get("dns_server"),
+                    protocol=payload.get("dns_protocol"),
+                    ms=payload.get("timing_ms"),
+                    addresses=addresses,
+                )
+            )
+
+        def failed(exc: Exception) -> None:
+            self.specific_test_button.set_sensitive(True)
+            common.message(self.app, _("Ошибка DNS-проверки: {err}").format(err=exc))
+
+        run_in_thread(job, on_done=done, on_error=failed)
+
+    def test_zapret_only(self) -> None:
+        # Проверять текущий выбор UI, а не stale app.cfg; сохранить явно с теми же правилами.
+        try:
+            if not self.save():
+                return
+        except Exception as exc:  # noqa: BLE001 — показать реальную ошибку, не падать перед worker
+            common.message(self.app, _("Ошибка сохранения DNS перед проверкой: {err}").format(err=exc))
+            return
+        self.test_button.set_sensitive(False)
+        self.test_button.set_label(_("⏳ Идёт проверка работы DNS…"))
+        self.status.set_text(_("⏳ Идёт проверка работы DNS…"))
+
+        def job():
+            return api.zapret_dns_preflight(self.app.cfg, limit=int(self.max_combo.get_active_id() or "20"))
+
+        def restore_button() -> None:
+            self.test_button.set_sensitive(True)
+            self.test_button.set_label(_("Проверка DNS провайдера"))
+
+        def done(result) -> None:
+            restore_button()
+            code, payload = result
+            if code != api.EXIT_OK or payload.get("ok") is False:
+                common.message(self.app, str(payload.get("error") or _("Ошибка DNS-проверки")))
+                return
+            tested_servers = ", ".join(str(x) for x in payload.get("tested_dns_servers") or payload.get("effective_servers") or []) or _("system DNS")
+            lines = [
+                _("Zapret-only DNS: {ok}/{total}").format(ok=payload.get("ok_count", 0), total=payload.get("total", 0)),
+                _("system_dns_changed=false, nfqws2_changed=false, tgwsproxy_changed=false"),
+                _("mode={mode}, provider={provider}, effective_servers={servers}").format(
+                    mode=payload.get("dns_mode"),
+                    provider=payload.get("dns_provider"),
+                    servers=tested_servers,
+                ),
+                _("Тестирование выполнено для DNS-сервера(ов): {servers}").format(servers=tested_servers),
+            ]
+            for item in list(payload.get("results") or [])[:10]:
+                addresses = ",".join(str(a) for a in item.get("addresses") or [])
+                via = item.get("dns_server") or tested_servers
+                lines.append(f"{'OK' if item.get('ok') else 'FAIL'} {item.get('domain')} {addresses} [DNS={via}]")
+            self.status.set_text("\n".join(lines))
+
+        def failed(exc: Exception) -> None:
+            restore_button()
+            common.message(self.app, _("Ошибка DNS-проверки: {err}").format(err=exc))
+
+
+        run_in_thread(job, on_done=done, on_error=failed)
