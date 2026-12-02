@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import shutil
 import tarfile
 import tempfile
@@ -1242,20 +1243,18 @@ def mdig_dns_dry_run(
             entries = hostlist.read_entries(Path(path))
         except OSError as exc:
             return EXIT_ERROR, {"ok": False, "error": str(exc), "dry_run": True}
-        excluded_suffixes = (
-            "telegram.org", "telegram.me", "t.me", "tg.", "telegram-cdn", "cdn-telegram",
-        )
         domain_list = []
         for entry in entries:
-            domain = entry.domain.strip().lower().rstrip(".")
-            if not domain or domain.startswith(("kws2.", "kws4.")):
-                continue
-            if any(domain == s or domain.endswith("." + s) or domain.startswith(s) for s in excluded_suffixes):
-                continue
             if entry.source == "cf":  # Zapret-only scope excludes TgWsProxy CF domains.
                 continue
+            if not _zapret_domain_allowed(entry.domain):
+                continue
+            domain = entry.domain.strip().lower().rstrip(".")
             if domain not in domain_list:
                 domain_list.append(domain)
+
+    # Zapret-only scope applies to explicit lists too: kws2/kws4 + TgWsProxy + telegram excluded.
+    domain_list = [d for d in domain_list if _zapret_domain_allowed(d)]
 
     try:
         payload = dns.mdig_custom_resolve(
@@ -1276,6 +1275,257 @@ def mdig_dns_dry_run(
     payload["scope"] = "zapret_only"
     payload["dry_run"] = True
     return EXIT_OK, payload
+
+
+_ZAPRET_EXCLUDED_SUFFIXES = (
+    "telegram.org", "telegram.me", "t.me", "tg.", "telegram-cdn", "cdn-telegram",
+)
+
+
+def _zapret_domain_allowed(domain: str) -> bool:
+    """Zapret-only scope: valid domain; exclude kws2/kws4 + TgWsProxy/telegram."""
+
+    domain = domain.strip().lower().rstrip(".")
+    if not domain:
+        return False
+    if domain.startswith(("kws2.", "kws4.")):
+        return False
+    if any(domain == x or domain.endswith("." + x) or domain.startswith(x) for x in _ZAPRET_EXCLUDED_SUFFIXES):
+        return False
+    return True
+
+
+def nfqws2_mdig_dry_run(
+    cfg: Config,
+    *,
+    domains: list[str] | None = None,
+    limit: int = 20,
+    timeout: float = 5.0,
+    nfqws2_path: str | None = None,
+    mdig_path: str | None = None,
+    qnum: int | None = None,
+) -> tuple[int, dict[str, object]]:
+    """A2 SAFE dry-run: `nfqws2 --dry-run` + `nfqws2 + mdig` smoke + `80-dns-intercept`/UDP53 audit.
+
+    NOTHING is applied.  No `nfqws2` restart; no `nfqws2`/`mdig`/system-DNS/
+    `systemd-resolved`/NetworkManager/`nftables`/ipset/hostlist/`TgWsProxy`
+    change; no raw DNS persisted; `nfqws2_changed=false`; `mdig_changed=false`;
+    `system_dns_changed=false`; `apply_all=false`; `scope=zapret_only`; no
+    silent system-DNS fallback.  Temp files only inside a private TemporaryDirectory.
+    """
+
+    if limit not in {5, 10, 20}:
+        return EXIT_ERROR, {"ok": False, "error": "limit должен быть 5, 10 или 20", "dry_run": True, "nfqws2_changed": False}
+
+    nfqws2 = dns.find_nfqws2(nfqws2_path)
+    mdig = dns.find_mdig(mdig_path)
+    if nfqws2 is None:
+        return EXIT_NOT_INSTALLED, {"ok": False, "error": "nfqws2 не найден (`/opt/zapret2/nfq2/nfqws2`)", "dry_run": True, "nfqws2_changed": False}
+    if mdig is None:
+        return EXIT_NOT_INSTALLED, {"ok": False, "error": "mdig не найден (`/opt/zapret2/mdig/mdig`)", "dry_run": True, "nfqws2_changed": False}
+
+    dns_cfg = getattr(cfg, "dns", None) or config.DnsConfig()
+    install_dir = getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2") or "/opt/zapret2"
+    effective_qnum = qnum if qnum is not None else _read_zapret_qnum(Path(install_dir) / "config", default=200)
+
+    # --- collect domains (Zapret-only exclusions; kws2/kws4; TgWsProxy/CF; telegram)
+    if domains is not None:
+        domain_list = list(domains)
+        _explicit = True
+    else:
+        _explicit = False
+        path = hostlist_path(cfg)
+        if not path:
+            return EXIT_NOT_INSTALLED, {"ok": False, "error": "hostlist не определён", "dry_run": True, "nfqws2_changed": False}
+        try:
+            entries = hostlist.read_entries(Path(path))
+        except OSError as exc:
+            return EXIT_ERROR, {"ok": False, "error": str(exc), "dry_run": True, "nfqws2_changed": False}
+        domain_list = []
+        for entry in entries:
+            if entry.source == "cf":  # TgWsProxy CF excluded
+                continue
+            if not _zapret_domain_allowed(entry.domain):
+                continue
+            domain = entry.domain.strip().lower().rstrip(".")
+            if domain not in domain_list:
+                domain_list.append(domain)
+
+    domains_for_mdig = [
+        d for d in (x.strip().lower().rstrip(".") for x in domain_list)
+        if _zapret_domain_allowed(d)
+    ]
+    # de-dup preserving order
+    domains_for_mdig = list(dict.fromkeys(domains_for_mdig))[:limit]
+
+    base_flags = {
+        "dry_run": True,
+        "scope": "zapret_only",
+        "apply_all": False,
+        "nfqws2_changed": False,
+        "mdig_changed": False,
+        "system_dns_changed": False,
+        "tgwsproxy_changed": False,
+        "raw_dns_saved": False,
+        "nfqws2_restart": False,
+        "nfqws2": nfqws2,
+        "mdig": mdig,
+        "qnum": effective_qnum,
+        "kws2_kws4_excluded": True,
+        "tgwsproxy_cf_excluded": True,
+    }
+
+    if not domains_for_mdig:
+        return EXIT_ERROR, {**base_flags, "ok": False, "error": "нет допустимых Zapret-доменов для `nfqws2 + mdig` smoke"}
+
+    # --- 1) nfqws2 --dry-run (no firewall changes, no apply, no restart)
+    nfqws2_baseline_ok, nfqws2_baseline = _nfqws2_dry_run(nfqws2, effective_qnum, timeout)
+
+    import tempfile
+    smoke: dict[str, object] = {}
+    with tempfile.TemporaryDirectory(prefix="linfix-nfqws2-mdig-dryrun-") as tmp:
+        tmp_path = Path(tmp)
+        hostlist_tmp = tmp_path / "hostlist.txt"
+        ipset_tmp = tmp_path / "ipset.txt"
+        hostlist_tmp.write_text("\n".join(domains_for_mdig) + "\n", encoding="utf-8")
+
+        # --- 2a) mdig smoke: real `mdig` CURRENT system resolution to TEMP only
+        mdig_system = _mdig_system_smoke(mdig, hostlist_tmp, timeout)
+        ipset_tmp.write_text("\n".join(mdig_system["ipv4"] + mdig_system["ipv6"]) + "\n", encoding="utf-8")
+
+        # `nfqws2 + mdig` smoke with temp hostlist + temp ipset (from mdig)
+        nfqws2_mdig_ok, nfqws2_mdig = _nfqws2_dry_run(
+            nfqws2, effective_qnum, timeout,
+            hostlist_path=str(hostlist_tmp), ipset_path=str(ipset_tmp),
+        )
+
+    # --- 2b) custom DNS mdig dry-run (no silent system-DNS fallback), if custom selected
+    mdig_custom: dict[str, object] = {"attempted": False}
+    if dns_cfg.mode == "custom":
+        code, payload = mdig_dns_dry_run(cfg, domains=domains_for_mdig, limit=limit, timeout=timeout)
+        mdig_custom = {"attempted": True, "ok": bool(payload.get("ok")), "code": code, **{k: payload.get(k) for k in (
+            "tested_dns_server", "ipv4", "ipv6", "ipset_preview", "nfqws2_changed", "apply_all", "scope", "raw_dns_saved", "dry_run", "error")}}
+
+    # --- 3) read-only `80-dns-intercept` / UDP53 audit
+    intercept = _audit_80_dns_intercept(install_dir, effective_qnum)
+
+    ok = bool(nfqws2_baseline_ok and nfqws2_mdig_ok and mdig_system["ok"])
+    return EXIT_OK, {
+        **base_flags,
+        "ok": ok,
+        "nfqws2_baseline_dry_run": {"ok": nfqws2_baseline_ok, "output": nfqws2_baseline},
+        "nfqws2_mdig_smoke": {"ok": nfqws2_mdig_ok, "output": nfqws2_mdig, "mdig_dns": "system current for temp ipset; `nfqws2` NOT changed; `mdig` NOT changed"},
+        "mdig_system_smoke": mdig_system,
+        "mdig_custom_dry_run": mdig_custom,
+        "dns_mode": dns_cfg.mode,
+        "dns_provider": dns_cfg.provider,
+        "nfqws2_dns": "nfqws2 currently uses its own system DNS; `nfqws2` NOT changed; custom DNS only for `mdig` dry-run",
+        "80_dns_intercept": intercept,
+        "udp53": {
+            "dns_extraction": "nfqws2 DNS extraction only UDP source port 53; not TCP53; not DoT/DoH; excluding DoH",
+            "nfqws2_sees_dns": bool(intercept.get("udp_sport_53_rules")),
+            "plain_only": True,
+        },
+        "domains": domains_for_mdig,
+        "note": "safe `nfqws2 --dry-run` + `nfqws2 + mdig` smoke; NOTHING applied; no restart; temp only; real apply is separate.",
+    }
+
+
+def _nfqws2_dry_run(
+    nfqws2: str, qnum: int, timeout: float, *, hostlist_path: str | None = None, ipset_path: str | None = None
+) -> tuple[bool, str]:
+    args = [nfqws2, "--dry-run", f"--qnum={qnum}"]
+    if hostlist_path:
+        args.append(f"--hostlist={hostlist_path}")
+    if ipset_path:
+        args.append(f"--ipset={ipset_path}")
+    try:
+        completed = util.run(args, check=False, timeout=timeout + 5)
+    except Exception as exc:  # noqa: BLE001 — structured dry-run failure
+        return False, str(exc)[:500]
+    output = ((completed.stdout or "") + "\n" + (completed.stderr or "")).strip()[:2000]
+    return completed.returncode == 0, output
+
+
+def _mdig_system_smoke(mdig: str, hostlist_file: Path, timeout: float) -> dict[str, object]:
+    """Real `mdig` CURRENT system resolution to stdout; TEMP only; no system change; no raw DNS."""
+
+    try:
+        # NOTE: this zapret2 `mdig` rejects `--family=46` together with `-f`;
+        # feed domains on stdin instead (verified `mdig --family=46 < file`).
+        completed = util.run(
+            [mdig, "--family=46"],
+            check=False, timeout=timeout + 5, input=hostlist_file.read_text(encoding="utf-8"),
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)[:300], "ipv4": [], "ipv6": [], "dns": "system current", "temp_only": True}
+    ipv4: list[str] = []
+    ipv6: list[str] = []
+    import ipaddress as _ip
+    for token in re.split(r"[\s,]+", (completed.stdout or "").strip()):
+        if not token:
+            continue
+        try:
+            addr = _ip.ip_address(token.strip().rstrip("."))
+        except ValueError:
+            continue
+        bucket = ipv6 if addr.version == 6 else ipv4
+        if str(addr) not in bucket:
+            bucket.append(str(addr))
+    return {
+        "ok": bool(ipv4 or ipv6) and completed.returncode == 0,
+        "returncode": completed.returncode,
+        "ipv4": sorted(ipv4), "ipv6": sorted(ipv6),
+        "dns": "system current (mdig); `mdig` NOT changed; not a silent custom fallback; not applied",
+        "temp_only": True, "raw_dns_saved": False,
+    }
+
+
+def _read_zapret_qnum(config_path: Path, *, default: int = 200) -> int:
+    try:
+        text = config_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return default
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("QNUM=") and not line.startswith("#"):
+            value = line.split("=", 1)[1].strip().strip('"').strip("'")
+            try:
+                return int(value)
+            except ValueError:
+                return default
+    return default
+
+
+def _audit_80_dns_intercept(install_dir: str, qnum: int) -> dict[str, object]:
+    """Read-only `80-dns-intercept` + `nftables` + `nfqws2` UDP53 audit; no changes."""
+
+    base = Path(install_dir)
+    custom_dir = base / "init.d" / "custom.d"
+    active = (custom_dir / "80-dns-intercept").is_file()
+    example = (base / "init.d" / "custom.d.examples.linux" / "80-dns-intercept").is_file()
+    nft = util.which("nft")
+    ruleset = ""
+    udp_sport_53 = False
+    if nft is not None:
+        try:
+            completed = util.run([nft, "list", "ruleset"], check=False, timeout=5)
+            ruleset = ((completed.stdout or "") + "\n" + (completed.stderr or ""))[:4000]
+            udp_sport_53 = "udp sport 53" in ruleset
+        except Exception:  # noqa: BLE001 — read-only audit
+            ruleset = ""
+    return {
+        "script_active_in_custom_d": active,
+        "script_example_available": example,
+        "custom_d_dir": str(custom_dir),
+        "nft_available": nft is not None,
+        "udp_sport_53_rules": udp_sport_53,
+        "nftables_readonly_ruleset_checked": bool(nft),
+        "qnum": qnum,
+        "mechanism": "`80-dns-intercept` custom script + `nftables/iptables mangle` → `nfqws2` NFQUEUE `udp sport 53`, queue-bypass",
+        "nfqws2_changed": False, "nftables_changed": False, "system_dns_changed": False,
+        "note": "READ-ONLY; currently NOT enabling `80-dns-intercept`; `nfqws2` DNS extraction needs plain UDP source port 53; not DoT/DoH; `nfqws2` ordering + `DESYNC_MARK`/`filter-mark` + `wf-filter-lan=0`/`wf-filter-loopback=0` (Windows) checks for real apply.",
+    }
 
 
 def add_to_hostlist(

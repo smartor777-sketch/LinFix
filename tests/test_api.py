@@ -295,6 +295,51 @@ class MdigDnsDryRunTests(unittest.TestCase):
         self.assertEqual(mocked.call_args.kwargs["server"], "1.1.1.1")
 
 
+class Nfqws2MdigDryRunTests(unittest.TestCase):
+    def _cfg(self):
+        return SimpleNamespace(
+            zapret=SimpleNamespace(install_dir="/opt/zapret2"),
+            dns=SimpleNamespace(mode="system", provider="cloudflare", custom_servers=(), scope="zapret_only", apply_all=False),
+        )
+
+    def test_nfqws2_mdig_safe_dry_run_no_changes(self) -> None:
+        with patch.object(api.dns, "find_nfqws2", return_value="/opt/zapret2/nfq2/nfqws2"), \
+                patch.object(api.dns, "find_mdig", return_value="/opt/zapret2/mdig/mdig"), \
+                patch.object(api, "_nfqws2_dry_run", return_value=(True, "command line parameters verified")) as nfdry, \
+                patch.object(api, "_mdig_system_smoke", return_value={"ok": True, "ipv4": ["93.184.216.34"], "ipv6": [], "dns": "system current", "temp_only": True}), \
+                patch.object(api, "_audit_80_dns_intercept", return_value={"script_active_in_custom_d": False, "udp_sport_53_rules": False, "nftables_changed": False, "nfqws2_changed": False, "mechanism": "`80-dns-intercept` custom script + `nftables/iptables mangle` → `nfqws2` NFQUEUE `udp sport 53`, queue-bypass"}), \
+                patch.object(api, "_read_zapret_qnum", return_value=200):
+            code, payload = api.nfqws2_mdig_dry_run(self._cfg(), domains=["example.com", "kws2.telegram.org", "t.me"], limit=5, timeout=3.0)
+        self.assertEqual(code, api.EXIT_OK)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["dry_run"])
+        self.assertFalse(payload["nfqws2_changed"])
+        self.assertFalse(payload["mdig_changed"])
+        self.assertFalse(payload["system_dns_changed"])
+        self.assertFalse(payload["tgwsproxy_changed"])
+        self.assertFalse(payload["apply_all"])
+        self.assertEqual(payload["scope"], "zapret_only")
+        self.assertFalse(payload["nfqws2_restart"])
+        self.assertFalse(payload["raw_dns_saved"])
+        self.assertEqual(payload["domains"], ["example.com"])  # kws2/t.me excluded
+        self.assertIn("nfqws2_mdig_smoke", payload)
+        self.assertIn("80_dns_intercept", payload)
+        self.assertIn("udp53", payload)
+        self.assertIn("80-dns-intercept", payload["80_dns_intercept"]["mechanism"])
+        self.assertIn("UDP", payload["udp53"]["dns_extraction"])
+        # nfqws2 --dry-run called for baseline AND nfqws2+mdig smoke
+        self.assertEqual(nfdry.call_count, 2)  # baseline + nfqws2+mdig smoke; `_nfqws2_dry_run` adds --dry-run internally
+
+    def test_limit_and_missing_binaries(self) -> None:
+        code, payload = api.nfqws2_mdig_dry_run(self._cfg(), domains=["example.com"], limit=7)
+        self.assertNotEqual(code, api.EXIT_OK)
+        with patch.object(api.dns, "find_nfqws2", return_value=None), patch.object(api.dns, "find_mdig", return_value="/x/mdig"):
+            code2, payload2 = api.nfqws2_mdig_dry_run(self._cfg(), domains=["example.com"], limit=5)
+        self.assertEqual(code2, api.EXIT_NOT_INSTALLED)
+        self.assertTrue(payload2["dry_run"])
+        self.assertFalse(payload2["nfqws2_changed"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

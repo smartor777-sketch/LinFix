@@ -475,6 +475,30 @@ _MDIG_CANDIDATES = (
     "/opt/zapret/mdig/mdig",
 )
 
+_NFQWS2_CANDIDATES = (
+    "/opt/zapret2/nfq2/nfqws2",
+    "/opt/zapret/nfq/nfqws2",
+    "/opt/zapret/nfq/nfqws",
+)
+
+
+def find_nfqws2(nfqws2_path: str | None = None) -> str | None:
+    """Locate zapret `nfqws2`/`nfqws`; no system modification."""
+
+    if nfqws2_path:
+        candidate = Path(nfqws2_path)
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+        return None
+    for name in ("nfqws2", "nfqws"):
+        found = util.which(name)
+        if found:
+            return found
+    for candidate in _NFQWS2_CANDIDATES:
+        if Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
 
 def find_mdig(mdig_path: str | None = None) -> str | None:
     """Locate zapret2 `mdig`; no system modification."""
