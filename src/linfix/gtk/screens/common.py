@@ -155,6 +155,7 @@ def message(app, text: str) -> None:
         buttons=Gtk.ButtonsType.OK,
         text=text,
     )
+    dialog.set_resizable(True)
     # Кнопка копирования доступна в любом сообщении/окне ошибки.
     dialog.add_button(_("Копировать"), Gtk.ResponseType.APPLY)
     copied = False

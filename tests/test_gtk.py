@@ -1114,6 +1114,9 @@ class MessageCopyTests(unittest.TestCase):
             def add_button(self, label, response):
                 self.buttons.append((label, response))
 
+            def set_resizable(self, value):
+                self.resizable = value
+
             def run(self):
                 return next(self._responses)
 
