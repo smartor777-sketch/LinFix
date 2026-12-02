@@ -401,3 +401,23 @@ def check_provider(
         "nfqws2_changed": False,
         "tgwsproxy_changed": False,
     }
+
+
+def read_help_text(name: str = "dns-protocols.md") -> str:
+    """Read packaged help markdown; no SQLite/runtime unpack needed."""
+
+    safe_name = Path(name).name
+    roots = [
+        Path(__file__).resolve().parent / "data" / "help",
+        Path(__file__).resolve().parents[2] / "share" / "linfix" / "help",
+        Path("/usr/share/linfix/help"),
+        Path("/usr/lib/linfix/linfix/data/help"),
+    ]
+    for root in roots:
+        candidate = root / safe_name
+        try:
+            if candidate.is_file():
+                return candidate.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return ""

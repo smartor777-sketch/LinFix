@@ -25,7 +25,7 @@ class HelpScreen:
         dialog = Gtk.AboutDialog(transient_for=self.app.window, modal=True)
         dialog.set_program_name("LinFix")
         dialog.set_version(__version__)
-        dialog.set_comments(_("Графическая панель для zapret2 + TgWsProxy"))
+        dialog.set_comments(_("LinFix — Linux-панель настройки и диагностики сетевого доступа"))
         dialog.set_website("https://github.com/smartor777-sketch/LinFix")
         dialog.set_website_label("github.com/smartor777-sketch/LinFix")
         dialog.set_license_type(Gtk.License.MIT_X11)

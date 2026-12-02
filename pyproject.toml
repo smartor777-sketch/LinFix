@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "linfix"
-version = "0.7.13"
-description = "LinFix: графическая панель для zapret2 + TgWsProxy"
+version = "0.7.14"
+description = "LinFix — Linux-панель настройки и диагностики сетевого доступа"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -23,7 +23,7 @@ linfix-gui = "linfix.gtk.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-linfix = ["py.typed", "data/locale/**/*.mo", "data/icons/*.svg", "data/desktop/*.desktop"]
+linfix = ["py.typed", "data/locale/**/*.mo", "data/icons/*.svg", "data/desktop/*.desktop", "data/help/*.md"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

@@ -143,6 +143,27 @@ class DnsScreen:
         fail_row.pack_start(self.fail_info_button, False, False, 0)
         common.pack(help_box, fail_row)
 
+        protocol_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        protocol_label = Gtk.Label(label=_("3) Что такое plain DNS, DoT и DoH"), halign=Gtk.Align.START)
+        self.protocol_info_button = Gtk.Button(label="❓")
+        self.protocol_info_button.set_tooltip_text(_("Что такое plain DNS, DoT и DoH?"))
+        self.protocol_info_popover = Gtk.Popover()
+        self.protocol_info_popover.set_relative_to(self.protocol_info_button)
+        protocol_info_label = common.label(self._dns_protocols_text(), wrap=True)
+        protocol_info_label.set_max_width_chars(90)
+        protocol_info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        protocol_info_box.set_margin_start(12)
+        protocol_info_box.set_margin_end(12)
+        protocol_info_box.set_margin_top(12)
+        protocol_info_box.set_margin_bottom(12)
+        protocol_info_box.pack_start(protocol_info_label, False, False, 0)
+        self.protocol_info_popover.add(protocol_info_box)
+        protocol_info_box.show_all()
+        self.protocol_info_button.connect("clicked", self._show_protocol_info)
+        protocol_row.pack_start(protocol_label, False, False, 0)
+        protocol_row.pack_start(self.protocol_info_button, False, False, 0)
+        common.pack(help_box, protocol_row)
+
         common.pack(self.box, help_box)
 
         self._update_custom_sensitivity()
@@ -260,6 +281,17 @@ class DnsScreen:
 
     def _show_fail_info(self, _button=None) -> None:
         self.fail_info_popover.popup()
+
+    def _dns_protocols_text(self) -> str:
+        # Packaged Markdown source; installed by deb as /usr/share/linfix/help.
+        return dns.read_help_text("dns-protocols.md") or _(
+            "plain DNS: обычный нешифрованный DNS, обычно UDP/TCP 53. "
+            "DoT: DNS over TLS, TLS + TCP 853. DoH: DNS over HTTPS, RFC8484, HTTPS 443. "
+            "DNSSEC отдельно проверяет аутентичность ответа. Ни один из режимов не меняет трафик приложений; nfqws2 не меняется."
+        )
+
+    def _show_protocol_info(self, _button=None) -> None:
+        self.protocol_info_popover.popup()
 
     def test_specific_target(self) -> None:
         try:
