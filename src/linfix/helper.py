@@ -395,7 +395,6 @@ def action_config_dns(args: argparse.Namespace) -> tuple[int, dict[str, object]]
             servers = dns_mod.parse_servers(value.replace("\n", " "))
         except ValueError as exc:
             raise HelperError(str(exc)) from exc
-        import json
         value = json.dumps(servers)
     target = validate_path(args.config or str(DEFAULT_CONFIG_PATH), must_exist=False)
     existed = target.exists()
