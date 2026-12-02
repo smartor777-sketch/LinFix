@@ -36,7 +36,7 @@ class DnsScreen:
             self.provider_combo.set_wrap_width(1)
         except (AttributeError, TypeError):
             pass
-        self.provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS (не менять)"))
+        self.provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS"))
         for provider in dns.KNOWN_PROVIDERS:
             self.provider_combo.append(provider.id, provider.name)
         self.provider_combo.append(dns.CUSTOM_PROVIDER, _("Свой DNS-сервер (IPv4/IPv6)"))
