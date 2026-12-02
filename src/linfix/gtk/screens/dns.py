@@ -63,7 +63,35 @@ class DnsScreen:
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
         self.test_button = common.button(_("Проверка DNS провайдера"), lambda _: self.test_zapret_only())
         common.pack(buttons, self.test_button)
+        self.max_combo = Gtk.ComboBoxText()
+        self.max_combo.set_hexpand(False)
+        self.max_combo.set_halign(Gtk.Align.START)
+        self.max_combo.set_size_request(120, -1)
+        for value in ("5", "10", "20"):
+            self.max_combo.append(value, _("макс. {n}").format(n=value))
+        self.max_combo.set_active_id("20")
+        common.pack(buttons, self.max_combo)
         common.pack(self.box, buttons)
+
+        # Prototype provider check on one explicit test target; not limited to Zapret.
+        specific_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=4)
+        self.test_domain_entry = common.entry("example.com")
+        self.test_domain_entry.set_placeholder_text(_("example.com / youtube.com / googlevideo.com / конкретный адрес"))
+        self.test_domain_entry.set_hexpand(False)
+        self.test_domain_entry.set_size_request(300, -1)
+        self.protocol_combo = Gtk.ComboBoxText()
+        self.protocol_combo.set_hexpand(False)
+        self.protocol_combo.set_halign(Gtk.Align.START)
+        self.protocol_combo.set_size_request(130, -1)
+        self.protocol_combo.append("plain", _("plain DNS"))
+        self.protocol_combo.append("dot", _("DoT"))
+        self.protocol_combo.append("doh", _("DoH"))
+        self.protocol_combo.set_active_id("plain")
+        self.specific_test_button = common.button(_("Тестировать конкретный адрес"), lambda _: self.test_specific_target())
+        common.pack(specific_row, self.test_domain_entry)
+        common.pack(specific_row, self.protocol_combo)
+        common.pack(specific_row, self.specific_test_button)
+        common.pack(self.box, specific_row)
 
         self.status = common.label("", wrap=True)
         common.pack(self.box, self.status)
@@ -233,6 +261,50 @@ class DnsScreen:
     def _show_fail_info(self, _button=None) -> None:
         self.fail_info_popover.popup()
 
+    def test_specific_target(self) -> None:
+        try:
+            if not self.save():
+                return
+        except Exception as exc:  # noqa: BLE001
+            common.message(self.app, _("Ошибка сохранения DNS перед проверкой: {err}").format(err=exc))
+            return
+        test_domain = self.test_domain_entry.get_text().strip() or "example.com"
+        protocol = self.protocol_combo.get_active_id() or "plain"
+        provider_id = self.app.cfg.dns.provider if self.app.cfg.dns.mode == "custom" else dns.SYSTEM_PROVIDER
+        self.specific_test_button.set_sensitive(False)
+        self.status.set_text(_("⏳ Идёт проверка работы DNS…"))
+
+        def job():
+            return api.dns_provider_check(
+                self.app.cfg,
+                provider_id=provider_id,
+                protocol=protocol,
+                test_domain=test_domain,
+            )
+
+        def done(result) -> None:
+            self.specific_test_button.set_sensitive(True)
+            code, payload = result
+            if code != api.EXIT_OK or payload.get("ok") is False:
+                common.message(self.app, str(payload.get("error") or _("Ошибка DNS-проверки")))
+                return
+            addresses = ", ".join(str(a) for a in payload.get("addresses") or [])
+            self.status.set_text(
+                _("OK {domain} [DNS={server}, {protocol}, {ms} ms] {addresses}").format(
+                    domain=payload.get("tested_domain"),
+                    server=payload.get("dns_server"),
+                    protocol=payload.get("dns_protocol"),
+                    ms=payload.get("timing_ms"),
+                    addresses=addresses,
+                )
+            )
+
+        def failed(exc: Exception) -> None:
+            self.specific_test_button.set_sensitive(True)
+            common.message(self.app, _("Ошибка DNS-проверки: {err}").format(err=exc))
+
+        run_in_thread(job, on_done=done, on_error=failed)
+
     def test_zapret_only(self) -> None:
         # Проверять текущий выбор UI, а не stale app.cfg; сохранить явно с теми же правилами.
         try:
@@ -246,7 +318,7 @@ class DnsScreen:
         self.status.set_text(_("⏳ Идёт проверка работы DNS…"))
 
         def job():
-            return api.zapret_dns_preflight(self.app.cfg)
+            return api.zapret_dns_preflight(self.app.cfg, limit=int(self.max_combo.get_active_id() or "20"))
 
         def restore_button() -> None:
             self.test_button.set_sensitive(True)

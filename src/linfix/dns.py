@@ -10,6 +10,8 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import time
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -244,3 +246,158 @@ def set_dns_setting(text: str, key: str, value: str) -> str:
 
 def default_state_dir() -> Path:
     return Path("/var/lib/linfix")
+
+
+def _is_dns_name(value: str) -> bool:
+    value = value.strip().lower().rstrip(".")
+    if not value or len(value) > 253 or "/" in value or " " in value:
+        return False
+    if value in {"localhost"}:
+        return True
+    labels = value.split(".")
+    if len(labels) < 2:
+        return False
+    for label in labels:
+        if not label or len(label) > 63:
+            return False
+        if label.startswith("-") or label.endswith("-"):
+            return False
+        if not re.fullmatch(r"[a-z0-9_-]+", label):
+            return False
+    return True
+
+
+def check_provider(
+    provider_id: str,
+    *,
+    protocol: str = "plain",
+    test_domain: str = "example.com",
+    timeout: float = 5.0,
+    custom_servers: list[str] | tuple[str, ...] | None = None,
+    provider: DnsProvider | None = None,
+) -> dict[str, object]:
+    """Prototype provider check: one test domain, plain/DoT/DoH, no fallback.
+
+    Does not modify system DNS/nfqws2/TgWsProxy.  Returns no persisted raw
+    system DNS state; selected provider + tested target are explicit output.
+    """
+
+    protocol = protocol.strip().lower() or "plain"
+    if protocol not in {"plain", "dot", "doh"}:
+        raise ValueError("dns_protocol должен быть plain|dot|doh")
+    test_domain = test_domain.strip().lower().rstrip(".")
+    if not test_domain:
+        raise ValueError("test_domain обязателен")
+    if test_domain.startswith(("http://", "https://")):
+        raise ValueError("test_domain должен быть доменом/адресом, не URL")
+    try:
+        ipaddress.ip_address(test_domain)
+    except ValueError:
+        if not _is_dns_name(test_domain):
+            raise ValueError(f"некорректный test_domain: {test_domain}") from None
+
+    selected = provider or provider_by_id(provider_id)
+    servers: list[str] = []
+    if provider_id == CUSTOM_PROVIDER or provider_id not in PROVIDER_BY_ID:
+        servers = parse_servers(list(custom_servers or []))
+    elif selected is not None:
+        servers = [*selected.ipv4, *selected.ipv6]
+
+    server = "system"
+    endpoint = ""
+    tls_name = ""
+    if provider_id == SYSTEM_PROVIDER:
+        if protocol != "plain":
+            raise ValueError("system DNS provider поддерживается только protocol=plain в prototype")
+        started = time.monotonic()
+        addresses = system_resolve_hostname(test_domain)
+        return {
+            "ok": bool(addresses),
+            "provider": provider_id,
+            "dns_protocol": protocol,
+            "tested_domain": test_domain,
+            "dns_server": "system DNS",
+            "endpoint": "system",
+            "addresses": addresses,
+            "timing_ms": int((time.monotonic() - started) * 1000),
+            "error": "" if addresses else "system DNS returned no A/AAAA",
+            "system_dns_changed": False,
+            "nfqws2_changed": False,
+            "tgwsproxy_changed": False,
+        }
+
+    if protocol == "plain":
+        if not servers:
+            raise ValueError("для plain DNS нужен DNS-сервер IPv4/IPv6")
+        server = servers[0]
+        endpoint = server
+    elif protocol == "dot":
+        if not servers:
+            raise ValueError("для DoT нужен DNS-сервер IPv4/IPv6")
+        server = servers[0]
+        if selected is not None and selected.dot:
+            tls_name = selected.dot
+        else:
+            tls_name = server
+        endpoint = f"tls://{server}:853;tls-hostname={tls_name}"
+    else:  # doh
+        if selected is not None and selected.doh:
+            endpoint = selected.doh
+        elif servers and provider_id == CUSTOM_PROVIDER:
+            endpoint = servers[0]
+        else:
+            raise ValueError("для DoH нужен provider doh URL")
+        parsed = urlsplit(endpoint)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise ValueError("DoH endpoint должен быть https://...")
+        server = parsed.hostname
+        if not parsed.path or parsed.path == "/":
+            endpoint = endpoint.rstrip("/") + "/dns-query"
+        tls_name = parsed.hostname
+
+    started = time.monotonic()
+    addresses: list[str] = []
+    error = ""
+    dig = util.which("dig")
+    if dig is None:
+        error = "dig не установлен"
+    else:
+        args = [dig, f"@{server}", "+short", f"+time={max(1, int(timeout))}", "+tries=1"]
+        if protocol == "plain":
+            args.append("+notcp")
+        elif protocol == "dot":
+            args[1:1] = ["-p", "853"]
+            args.extend(["+tls", "+tls-ca", f"+tls-hostname={tls_name}"])
+        else:
+            parsed = urlsplit(endpoint)
+            path = parsed.path or "/dns-query"
+            args.append(f"+https={path}")
+        outputs: list[str] = []
+        try:
+            for record in ("A", "AAAA"):
+                completed = util.run(args + [test_domain, record], check=False, timeout=timeout + 1)
+                if completed.returncode == 0:
+                    outputs.extend((completed.stdout or "").splitlines())
+                elif completed.stderr:
+                    error = (completed.stderr or "").strip().splitlines()[-1][:300]
+            addresses = _extract_addresses("\n".join(outputs))
+            if not addresses and not error:
+                error = "provider returned no valid A/AAAA"
+        except Exception as exc:  # noqa: BLE001 — provider check returns structured failure
+            error = str(exc)[:300]
+
+    return {
+        "ok": bool(addresses),
+        "provider": provider_id,
+        "dns_protocol": protocol,
+        "tested_domain": test_domain,
+        "dns_server": server,
+        "endpoint": endpoint,
+        "tls_name": tls_name or None,
+        "addresses": addresses,
+        "timing_ms": int((time.monotonic() - started) * 1000),
+        "error": error,
+        "system_dns_changed": False,
+        "nfqws2_changed": False,
+        "tgwsproxy_changed": False,
+    }

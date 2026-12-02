@@ -91,6 +91,31 @@ class DnsTests(unittest.TestCase):
         self.assertIn("zapret_only", dns.DNS_SCOPES)
         self.assertNotIn("system_all", dns.DNS_SCOPES)
 
+    def test_check_provider_rejects_bad_protocol_and_domain(self) -> None:
+        with self.assertRaises(ValueError):
+            dns.check_provider("cloudflare", protocol="plain-dns", test_domain="example.com")
+        with self.assertRaises(ValueError):
+            dns.check_provider("cloudflare", protocol="plain", test_domain="https://example.com")
+
+    def test_check_provider_plain_structured_failure_no_fallback(self) -> None:
+        result = dns.check_provider("custom", protocol="plain", test_domain="example.com", custom_servers=["1.2.3.4"], timeout=1)
+        self.assertEqual(result["provider"], "custom")
+        self.assertEqual(result["dns_server"], "1.2.3.4")
+        self.assertEqual(result["dns_protocol"], "plain")
+        self.assertEqual(result["tested_domain"], "example.com")
+        self.assertFalse(result["system_dns_changed"])
+        self.assertFalse(result["nfqws2_changed"])
+        self.assertFalse(result["tgwsproxy_changed"])
+
+    def test_check_provider_dot_doh_require_endpoints(self) -> None:
+        result = dns.check_provider("cloudflare", protocol="dot", test_domain="example.com", timeout=1)
+        self.assertEqual(result["dns_server"], "1.1.1.1")
+        self.assertEqual(result["dns_protocol"], "dot")
+        self.assertIn("tls://1.1.1.1:853", result["endpoint"])
+        self.assertIn("cloudflare-dns.com", result["endpoint"])
+        with self.assertRaises(ValueError):
+            dns.check_provider("custom", protocol="doh", test_domain="example.com", custom_servers=["1.1.1.1"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1075,9 +1075,38 @@ def get_hostlist_entries(cfg: Config) -> tuple[int, dict[str, object]]:
     }
 
 
+def dns_provider_check(
+    cfg: Config,
+    *,
+    provider_id: str | None = None,
+    protocol: str = "plain",
+    test_domain: str = "example.com",
+    timeout: float = 5.0,
+) -> tuple[int, dict[str, object]]:
+    """Prototype provider check on one domain; no system changes/fallback."""
+
+    dns_cfg = getattr(cfg, "dns", None) or config.DnsConfig()
+    selected_provider = provider_id or (dns_cfg.provider if dns_cfg.mode == "custom" else dns.SYSTEM_PROVIDER)
+    try:
+        payload = dns.check_provider(
+            selected_provider,
+            protocol=protocol,
+            test_domain=test_domain,
+            timeout=timeout,
+            custom_servers=list(dns_cfg.custom_servers),
+        )
+    except (ValueError, TypeError) as exc:
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 — provider checks must not break GUI
+        return EXIT_ERROR, {"ok": False, "error": str(exc)}
+    return EXIT_OK, payload
+
+
 def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) -> tuple[int, dict[str, object]]:
     """Check custom DNS resolution for Zapret-listed domains only; no system changes."""
 
+    if limit not in {5, 10, 20}:
+        return EXIT_ERROR, {"ok": False, "error": "limit должен быть 5, 10 или 20"}
     path = hostlist_path(cfg)
     if not path:
         return EXIT_NOT_INSTALLED, {"ok": False, "error": "hostlist не определён"}
