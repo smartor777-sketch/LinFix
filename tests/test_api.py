@@ -424,6 +424,23 @@ class Nfqws2MdigApplyTests(unittest.TestCase):
         self.assertTrue(payload["rollback_executed"])
 
 
+class Nfqws2MdigApplyReadinessTests(unittest.TestCase):
+    def _cfg(self):
+        return SimpleNamespace(zapret=SimpleNamespace(install_dir="/opt/zapret2"), dns=SimpleNamespace(mode="system", provider="cloudflare", custom_servers=(), scope="zapret_only", apply_all=False))
+
+    def test_readiness_readonly(self) -> None:
+        with patch.object(api.dns, "find_nfqws2", return_value="/opt/zapret2/nfq2/nfqws2"), \
+                patch.object(api.dns, "find_mdig", return_value="/opt/zapret2/mdig/mdig"), \
+                patch.object(api, "nfqws2_mdig_dry_run", return_value=(0, {"ok": True, "qnum": 200, "nfqws2_baseline_dry_run": {"ok": True}, "nfqws2_mdig_smoke": {"ok": True}})), \
+                patch.object(api, "nfqws2_mdig_backup_preview", return_value=(0, {"ok": True, "backup_dir": "/var/lib/linfix/backups/nfqws2-mdig", "backup_targets": [1], "nothing_applied": True})), \
+                patch.object(api, "_service_is_active", return_value=True):
+            code, payload = api.nfqws2_mdig_apply_readiness(self._cfg(), domains=["example.com"], limit=5, explicit_confirm=None) if False else api.nfqws2_mdig_apply_readiness(self._cfg(), domains=["example.com"], limit=5)
+        self.assertEqual(code, api.EXIT_OK)
+        self.assertTrue(payload["read_only"]); self.assertTrue(payload["nothing_applied"]); self.assertFalse(payload["nfqws2_changed"]); self.assertFalse(payload["apply_all"]); self.assertEqual(payload["scope"], "zapret_only")
+        self.assertTrue(payload["nfqws2_mdig_dry_run"]["nfqws2_mdig_smoke"]); self.assertTrue(payload["backup_prep"]["ok"]); self.assertTrue(payload["nfqws2_mdig_apply"]["not_executed"])
+        self.assertIn("explicit_confirm=true", payload["nfqws2_mdig_apply"]["requires"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -1638,6 +1638,75 @@ def nfqws2_mdig_backup_preview(
     }
 
 
+def nfqws2_mdig_apply_readiness(
+    cfg: Config,
+    *,
+    domains: list[str] | None = None,
+    limit: int = 5,
+    timeout: float = 5.0,
+    service: str = "zapret2",
+    nfqws2_path: str | None = None,
+    mdig_path: str | None = None,
+) -> tuple[int, dict[str, object]]:
+    """A2 read-only readiness for hard-to-undo `nfqws2_mdig_apply`. NOTHING applied.
+
+    Composes `nfqws2_mdig_dry_run` + `nfqws2_mdig_backup_preview`; checks
+    explicit-confirm requirement, root/helper need, `nfqws2 --dry-run`, `mdig`,
+    `nfqws2 + mdig`, backup plan, `nfqws2` active state read-only.  Never sets
+    `nfqws2_changed=true`; never writes/restarts/changes system.
+    """
+
+    if service not in {"zapret", "zapret2"}:
+        return EXIT_ERROR, {"ok": False, "error": "service должен быть zapret|zapret2", "nfqws2_changed": False}
+    if limit not in {5, 10, 20}:
+        limit = 5
+
+    nfqws2 = dns.find_nfqws2(nfqws2_path)
+    mdig = dns.find_mdig(mdig_path)
+    dry_code, dry = nfqws2_mdig_dry_run(cfg, domains=domains, limit=limit, timeout=timeout, nfqws2_path=nfqws2, mdig_path=mdig)
+    bk_code, backup = nfqws2_mdig_backup_preview(cfg, nfqws2_path=nfqws2, mdig_path=mdig)
+    active = _service_is_active(service)
+    root = util.is_root()
+    nfqws2_base = _nfqws2_base_dir(nfqws2, getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2"), default="/opt/zapret2")
+
+    blockers: list[str] = []
+    if not nfqws2:
+        blockers.append("nfqws2 не найден")
+    if not mdig:
+        blockers.append("mdig не найден")
+    if dry_code != EXIT_OK or not dry.get("ok"):
+        blockers.append("`nfqws2 + mdig` dry-run не ok")
+    if bk_code != EXIT_OK or not backup.get("ok"):
+        blockers.append("backup-prep не ok")
+    if not root:
+        blockers.append("root/helper required for real apply; current process not root; no silent privilege")
+    # `nfqws2` active state read-only; `nfqws2_changed=false` regardless
+    warnings: list[str] = []
+    if not active:
+        warnings.append(f"{service} not active; would restart only if `restart=true` + explicit confirm after backup")
+
+    return EXIT_OK, {
+        "ok": not blockers,
+        "read_only": True, "nothing_applied": True, "nfqws2_changed": False, "mdig_changed": False,
+        "system_dns_changed": False, "nftables_changed": False, "tgwsproxy_changed": False,
+        "nfqws2_restart": False, "apply_all": False, "scope": "zapret_only", "raw_dns_saved": False,
+        "no_silent_system_dns_fallback": True, "no_secrets": True,
+        "nfqws2": nfqws2, "mdig": mdig, "nfqws2_base": str(nfqws2_base), "qnum": dry.get("qnum") or backup.get("qnum"),
+        "service": service, "service_active_before": active,
+        "nfqws2_dry_run": {"ok": dry.get("ok"), "code": dry_code},
+        "nfqws2_mdig_dry_run": {"ok": dry.get("ok"), "nfqws2_baseline": (dry.get("nfqws2_baseline_dry_run") or {}).get("ok"), "nfqws2_mdig_smoke": (dry.get("nfqws2_mdig_smoke") or {}).get("ok")},
+        "backup_prep": {"ok": backup.get("ok"), "backup_dir": backup.get("backup_dir"), "targets": len(backup.get("backup_targets") or []), "nothing_applied": True},
+        "nfqws2_mdig_apply": {
+            "implemented_api": True, "not_gtk_wired": True, "not_executed": True,
+            "requires": ["explicit_confirm=true", "root/helper", "dry-run first", "backup verify before change", "nfqws2 --dry-run", "nfqws2 + mdig smoke", "UDP53/80-dns-intercept smoke", "explicit restart", "rollback"],
+            "nfqws2_changed": "true only after real `nfqws2_mdig_apply` success; restored false on rollback",
+        },
+        "root": root, "helper_required": not root,
+        "blockers": blockers, "warnings": warnings,
+        "note": "read-only readiness; NOT applying; no restart; `nfqws2_changed=false`.",
+    }
+
+
 def nfqws2_mdig_apply(
     cfg: Config,
     *,
