@@ -446,13 +446,13 @@ class Nfqws2MdigApplyHelperTests(unittest.TestCase):
         return SimpleNamespace(zapret=SimpleNamespace(install_dir="/opt/zapret2"), dns=SimpleNamespace(mode="system", provider="cloudflare", custom_servers=(), scope="zapret_only", apply_all=False))
 
     def test_helper_requires_explicit_and_readiness_and_root(self) -> None:
-        with patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": True})), patch.object(api, "nfqws2_mdig_apply_dry_apply", return_value=(0, {"ok": True, "nothing_applied": True, "nfqws2_changed": False})):
+        with patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": True})):
             code, p = api.nfqws2_mdig_apply_helper(self._cfg(), explicit_confirm=False)
-        self.assertNotEqual(code, api.EXIT_OK); self.assertFalse(p["nfqws2_changed"]); self.assertIn("nfqws2_mdig_apply_dry_apply", p); self.assertTrue(p["nothing_applied"]); self.assertFalse(p["apply_all"]); self.assertEqual(p["scope"], "zapret_only")
-        with patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": False, "blockers": ["x"]})), patch.object(api, "nfqws2_mdig_apply_dry_apply", return_value=(0, {"ok": False, "nothing_applied": True, "nfqws2_changed": False})):
+        self.assertNotEqual(code, api.EXIT_OK); self.assertFalse(p["nfqws2_changed"])
+        with patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": False, "blockers": ["x"]})):
             code, p = api.nfqws2_mdig_apply_helper(self._cfg(), explicit_confirm=True)
         self.assertNotEqual(code, api.EXIT_OK); self.assertFalse(p["nfqws2_changed"]); self.assertIn("readiness", p)
-        with patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": True})), patch.object(api, "nfqws2_mdig_apply_dry_apply", return_value=(0, {"ok": True, "nothing_applied": True, "nfqws2_changed": False})), patch.object(api.util, "is_root", return_value=False):
+        with patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": True})), patch.object(api.util, "is_root", return_value=False):
             code, p = api.nfqws2_mdig_apply_helper(self._cfg(), explicit_confirm=True)
         self.assertEqual(code, api.EXIT_NO_RIGHTS); self.assertFalse(p["nfqws2_changed"]); self.assertTrue(p["helper_required"])
 

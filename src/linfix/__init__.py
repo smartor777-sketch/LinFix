@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.0.3"
+__version__ = "1.0.4"
 APP_NAME = "linfix"
 
 __all__ = ["__version__", "APP_NAME"]
