@@ -1382,10 +1382,14 @@ def nfqws2_mdig_dry_run(
     # --- 1) nfqws2 --dry-run (no firewall changes, no apply, no restart)
     nfqws2_baseline_ok, nfqws2_baseline = _nfqws2_dry_run(nfqws2, effective_qnum, timeout)
 
+    import os
     import tempfile
     smoke: dict[str, object] = {}
     with tempfile.TemporaryDirectory(prefix="linfix-nfqws2-mdig-dryrun-") as tmp:
         tmp_path = Path(tmp)
+        # nfqws2 runs unprivileged (WS_USER=nobody, UID 2147483647); a 0700 root-owned
+        # staging dir is not traversable by it -> file_open_test Permission denied.
+        os.chmod(tmp_path, 0o755)
         hostlist_tmp = tmp_path / "hostlist.txt"
         ipset_tmp = tmp_path / "ipset.txt"
         hostlist_tmp.write_text("\n".join(domains_for_mdig) + "\n", encoding="utf-8")
@@ -1770,6 +1774,9 @@ def nfqws2_mdig_apply_dry_apply(
     would_write: list[str] = []
     with tempfile.TemporaryDirectory(prefix="linfix-a2-dry-apply-") as tmp:
         tmp_path = Path(tmp)
+        # nfqws2 runs unprivileged (WS_USER=nobody, UID 2147483647); 0700 root-owned tmp is unreadable
+        import os as _os
+        _os.chmod(tmp_path, 0o755)
         host_tmp = tmp_path / "hostlist.txt"
         host_tmp.write_text("\n".join(domain_list) + "\n", encoding="utf-8")
         if dns_cfg.mode == "custom":
@@ -2033,6 +2040,9 @@ def nfqws2_mdig_apply(
         # 2) build custom/system `mdig` IP list to TEMP (no raw DNS; no system ipset yet)
         with tempfile.TemporaryDirectory(prefix="linfix-a2-apply-") as tmp:
             tmp_path = Path(tmp)
+            # nfqws2 runs unprivileged (WS_USER=nobody, UID 2147483647); 0700 root-owned tmp is unreadable
+            import os as _os
+            _os.chmod(tmp_path, 0o755)
             host_tmp = tmp_path / "hostlist.txt"
             host_tmp.write_text("\n".join(domain_list) + "\n", encoding="utf-8")
 
@@ -2095,9 +2105,12 @@ def nfqws2_mdig_apply(
             snapshot(applied6, "applied-ipset6.before")
             applied4.write_text("\n".join(ipv4) + "\n", encoding="utf-8")
             applied6.write_text("\n".join(ipv6) + "\n", encoding="utf-8")
+            # applied hostlist for the generated ipset: the Zapret domains used for mdig resolution
+            applied_hostlist = install_dir / "ipset" / "zapret-hosts.txt"
+            applied_hostlist.write_text("\n".join(domain_list) + "\n", encoding="utf-8")
             changed = True
 
-        # 4) `nfqws2 --dry-run` on real applied ipset
+        # 4) `nfqws2 --dry-run` on real applied ipset (hostlist + ipset just written/applied)
         ok_real, real_output = _nfqws2_dry_run(nfqws2, qnum, timeout, hostlist_path=str(install_dir / "ipset" / "zapret-hosts.txt"), ipset_path=str(applied4))
         if not ok_real:
             raise RuntimeError(f"nfqws2 --dry-run on applied ipset failed: {real_output}")
@@ -2112,7 +2125,7 @@ def nfqws2_mdig_apply(
                 raise RuntimeError(f"systemctl restart {service} failed rc={cp.returncode}")
 
         # 6) smoke after apply `nfqws2 + mdig`, UDP53
-        smoke_ok, smoke_out = _nfqws2_dry_run(nfqws2, qnum, timeout, hostlist_path=str(host_tmp) if False else str(install_dir / "ipset" / "zapret-hosts-user.txt"), ipset_path=str(applied4))
+        smoke_ok, smoke_out = _nfqws2_dry_run(nfqws2, qnum, timeout, hostlist_path=str(install_dir / "ipset" / "zapret-hosts.txt"), ipset_path=str(applied4))
         intercept = _audit_80_dns_intercept(str(install_dir), qnum)
 
         # `nfqws2_changed=true` ONLY now
