@@ -1760,6 +1760,16 @@ def nfqws2_mdig_apply(
     dry_code, dry = nfqws2_mdig_dry_run(cfg, domains=domains, limit=limit, timeout=timeout, nfqws2_path=nfqws2, mdig_path=mdig, qnum=qnum)
     # --- backup plan/prep
     bk_code, backup = nfqws2_mdig_backup_preview(cfg, install_dir=str(install_dir), nfqws2_path=nfqws2, mdig_path=mdig, qnum=qnum)
+    # --- readiness gate `nfqws2_mdig_apply_readiness`; `nfqws2` NOT changed here
+    rd_code, readiness = nfqws2_mdig_apply_readiness(cfg, domains=domains, limit=limit, timeout=timeout, service=service, nfqws2_path=nfqws2, mdig_path=mdig)
+    if not readiness.get("ok"):
+        return EXIT_ERROR, {
+            "ok": False, "error": "A2 apply readiness failed; nothing applied; `nfqws2_changed=false`; see blockers",
+            "nfqws2_changed": False, "mdig_changed": False, "system_dns_changed": False,
+            "apply_all": False, "scope": "zapret_only", "nfqws2_restart": False,
+            "readiness": readiness, "readiness_code": rd_code,
+            "dry_run_precheck": dry.get("ok"), "backup_prep_ok": bk_code == EXIT_OK,
+        }
 
     # --- domains (Zapret-only exclusions)
     if domains is not None:

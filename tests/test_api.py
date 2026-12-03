@@ -388,7 +388,7 @@ class Nfqws2MdigApplyTests(unittest.TestCase):
         with patch.object(api.dns, "find_nfqws2", return_value="/opt/zapret2/nfq2/nfqws2"), \
                 patch.object(api.dns, "find_mdig", return_value="/opt/zapret2/mdig/mdig"), \
                 patch.object(api, "nfqws2_mdig_dry_run", return_value=(0, {"ok": True})), \
-                patch.object(api, "nfqws2_mdig_backup_preview", return_value=(0, {"backup_dir": __import__("tempfile").mkdtemp()})), \
+                patch.object(api, "nfqws2_mdig_backup_preview", return_value=(0, {"backup_dir": __import__("tempfile").mkdtemp()})), patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": True})), \
                 patch.object(api, "_nfqws2_dry_run", return_value=(True, "command line parameters verified")), \
                 patch.object(api, "_audit_80_dns_intercept", return_value={"udp_sport_53_rules": False, "nftables_changed": False}), \
                 patch.object(api, "_read_zapret_qnum", return_value=200), \
@@ -412,7 +412,7 @@ class Nfqws2MdigApplyTests(unittest.TestCase):
         with patch.object(api.dns, "find_nfqws2", return_value="/opt/zapret2/nfq2/nfqws2"), \
                 patch.object(api.dns, "find_mdig", return_value="/opt/zapret2/mdig/mdig"), \
                 patch.object(api, "nfqws2_mdig_dry_run", return_value=(0, {"ok": True})), \
-                patch.object(api, "nfqws2_mdig_backup_preview", return_value=(0, {"backup_dir": __import__("tempfile").mkdtemp()})), \
+                patch.object(api, "nfqws2_mdig_backup_preview", return_value=(0, {"backup_dir": __import__("tempfile").mkdtemp()})), patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": True})), \
                 patch.object(api, "_nfqws2_dry_run", side_effect=[(True, "ok"), (False, "boom"), (True, "ok")]), \
                 patch.object(api, "_read_zapret_qnum", return_value=200), \
                 patch.object(api, "_service_is_active", return_value=False), \
