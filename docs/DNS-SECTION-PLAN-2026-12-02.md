@@ -444,3 +444,36 @@ OpenDNS (Cisco Umbrella) 2.8.67.222.222
    - no silent downgrade/fallback;
    - raw DNS wire/RFC8484 fallback if `dig` unavailable;
    - P5 `dns_fingerprint` include effective `mdig`/`nfqws2` context.
+
+---
+
+## Пошаговый запуск DNS-роутинга (`nfqws2 + mdig`, `nfqws2_mdig_*`) — конденсат
+
+Полная версия: `docs/DNS-ROUTING-LAUNCH-PLAN-2026-12-03.md`. LinFix `1.0.6`. **Ничего автоматически не применяется**: `nothing applied`, `nfqws2_changed=false`, `nfqws2_restart=false`, `nftables_changed=false`, `system_dns_changed=false`, `apply_all=false`, `scope=zapret_only`, no silent system-DNS fallback, no raw DNS saved, no secrets. Real apply — отдельный явный шаг.
+
+**Оси/не путать.** (1) `linfix_only` vs `system`; (2) `global` vs `per_network`; (3) `plain`/`dot`/`doh`. Отдельно от custom DNS: **(а) `nfqws2 + mdig` zapret-only** (`nfqws2_changed`), **(б) `80-dns-intercept` + `nftables` `udp sport 53→NFQUEUE` nfqws2 DNS extraction** (`nftables_changed`, read-only audit сейчас), **(в) `systemd-resolved` per-domain `~domain`** (не `~.`, не per-app; не реализовано), **(г) `apply_all`/`system_all` system DNS** (`apply_all=false`, не реализовано), **(д) per-app DNS** (не реализовано). `nfqws2` остаётся на **своём** system DNS; custom DNS только для `mdig`/`nfqws2+mdig`, не system DNS; `nfqws2` filtering `--hostlist/--ipset` отдельно. `nfqws2_mdig_smoke.ok`=rc0 `nfqws2 --dry-run`, **не** mdig IP. `kws2/kws4`, TgWsProxy/CF excluded; `limit∈{5,10,20}`; `service=zapret|zapret2`; `scope=zapret_only`.
+
+**Подготовка `nfqws2 + mdig`.** `nfqws2` droproot `UID=2147483647` (`0x7FFFFFFF`, `can_drop_root`); `test_list_files` `file_open_test(O_RDONLY)` `--hostlist`/`--ipset` после `setuid`; private `0700` temp нечитаем → `file_open_test` + `cannot access hostlist`; **LinFix `1.0.6 os.chmod(tmp_path,0o755)`**; baseline `nfqws2 --dry-run` без hostlist ≠ smoke; applied/temp lists readable после drop.
+
+**Порядок (safe → отдельно real):**
+
+0. **Scope**: `apply_all=false`, `scope=zapret_only`, `nfqws2` system DNS не меняем, no silent fallback, no raw DNS, no secrets; custom DNS→IP server; `nfqws2_base=/opt/zapret2`, `qnum`.
+1. **`nfqws2_mdig_dry_run`** (A2 safe; `nothing applied`; no root для этого шага): baseline `nfqws2 --dry-run`; `nfqws2 + mdig` smoke temp; `mdig --family=46`→temp; `nfqws2_mdig_dns_ok`, `ipset_loaded`; read-only `80-dns-intercept`/UDP53; `nfqws2_changed=false`. **(уже работает)**
+2. **`nfqws2_mdig_backup_preview`** (read-only): `backup_dir`, `backup_targets`, `apply_gates`, `rollback_plan`, `nfqws2 --dry-run`; nothing applied.
+3. **`nfqws2_mdig_apply_dry_apply`** (no-change, no root): readiness+dry-run+backup; temp ipset; `nfqws2 --dry-run` candidate **до** apply; `would_write` `zapret-ip.txt`/`zapret-ip6.txt`; `would_restart=false`, `would_enable_80_dns_intercept=false`, `would_change_nftables=false`, `nothing_applied=true`; `readiness_ok_for_dry_apply` vs `readiness_ok_for_real_apply`.
+4. **`nfqws2_mdig_apply_readiness`** (read-only): `ok`, `blockers`, `warnings`, `service_active_before`, root/helper; `nfqws2_mdig_apply.requires`: `explicit_confirm=true`, root/helper, dry-run first, backup verify, `nfqws2 --dry-run`, `nfqws2 + mdig smoke`, `UDP53/80-dns-intercept smoke`, explicit restart, rollback; `not_gtk_wired=true`, `not_executed=true`, `nfqws2_changed=false`.
+5. **Отдельно `80-dns-intercept` + `nftables`** (не в safe dry-run; `nfqws2_mdig_apply` **не включает**; `nftables_changed=false`, `would_change_nftables=false`, `would_enable_80_dns_intercept=false`): `init.d/custom.d/80-dns-intercept`; `mangle udp sport 53→NFQUEUE`, queue-bypass; ordering; `DESYNC_MARK`/`filter-mark`; `wf-filter-lan=0`/`wf-filter-loopback=0`, `wf-udp-in`; `127.0.0.53`; UDP/TCP53; no DoT/DoH; backup `nft list ruleset` + `nft -f` rollback; verify `udp_sport_53_rules`; **не автоматизировано**. (Если цель только `nfqws2+mdig` ipset — можно отложить.)
+6. **REAL `nfqws2_mdig_apply`** (A2 hard-to-undo; **не GTK-wired**; `linfix-helper nfqws2_mdig_apply` / `pkexec`, `nfqws2_mdig_apply_helper`, allowlist; no arbitrary shell; `nfqws2_changed=true` только здесь после успеха):
+   - **`explicit_confirm=true`**; **root/helper**; `apply_all=false`, `scope=zapret_only`, `service`, `limit∈{5,10,20}`, `restart=false` default; no silent privilege;
+   - **safe dry-run FIRST** + backup prep + readiness; failed→nothing applied;
+   - **backup ДО изменения** private `backup_dir/<stamp>`; snapshots `nfqws2` `config`, `ipset`, `init.d/custom.d`, `80-dns-intercept`, `zapret2.service.d`, `/etc/systemd/resolved.conf`, `/etc/resolv.conf`, `/etc/linfix/config.toml`, `nft list ruleset`, service-active; **verify readable; refuse if backup incomplete**; no history rewrite; no public;
+   - `mdig` custom/system no silent fallback→temp; `nfqws2 --dry-run` candidate **перед** apply; `kws2/kws4`, TgWsProxy/CF excluded;
+   - **APPLY**: `ipset/zapret-ip.txt`+`zapret-ip6.txt`+`zapret-hosts.txt`; snapshot applied; `nfqws2_changed=true`, `mdig_changed=true`; `system_dns_changed=false`, `nftables_changed=false`, `nfqws2 system DNS not changed`, `apply_all=false`; `nfqws2 --dry-run` applied;
+   - **restart `nfqws2` ONLY `restart=true` + explicit**; `systemctl daemon-reload`+`restart zapret2`; `nfqws2_restart`; `nfqws2_changed=true` ONLY after real apply + verify;
+   - **smoke after apply**: `nfqws2 + mdig`, `nfqws2_mdig_smoke`, `nfqws2_dry_run_applied`, UDP53/`80-dns-intercept` read-only;
+   - **rollback on ANY failure**: restore `nfqws2` `config`, `ipset`, applied, `nft -f`, `custom.d`, `zapret2.service.d`, `80-dns-intercept`, resolved/NetworkManager/resolv.conf **(план; код: `config`, `ipset`, applied, `nft -f`, `custom.d`)**; `nfqws2_changed=false`, `mdig_changed=false`, `nftables_changed=false`, `system_dns_changed=false`, `nfqws2_restart=false`, `rollback_executed=true`, `rollback_log`, `rollback_available=true`, `nfqws2_changed=false restored`.
+7. **Verify after real apply**: `nfqws2` active; `nfqws2 --dry-run`; `nfqws2_mdig_smoke`; applied ipset; `nfqws2_changed=true` only now; `system_dns_changed=false`, `nftables_changed=false`, `apply_all=false`, `scope=zapret_only`, no raw DNS/secrets, backups private, `nfqws2 system DNS not changed`; site checks separate; rollback restores `nfqws2_changed=false`.
+8. **`systemd-resolved` per-domain routing** (plan item 3; не реализовано): per-link `~domain` only Zapret→custom; `nfqws2` compat; `nfqws2_changed` отдельно; system DNS не меняется сейчас; backup/rollback + explicit + dry-run.
+9. **Отдельно позднее**: `apply_all`/`system_all` system DNS (не реализовано); `mdig` custom wrapper; per-app; protocol hardening; см. пункты плана 2/5/6/7.
+
+**Практически сейчас:** после `nfqws2_mdig_smoke=true` → `nfqws2_mdig_backup_preview` → `nfqws2_mdig_apply_dry_apply` → `nfqws2_mdig_apply_readiness` (всё no-change). Real apply — отдельно явно, не из safe dry-run.
