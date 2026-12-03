@@ -18,6 +18,7 @@ dependencies = [
 linfix = "linfix.cli:main"
 linfix-helper = "linfix.helper:main"
 linfix-gui = "linfix.gtk.main:main"
+linfix-mdig-wrapper = "linfix.mdig_wrapper:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

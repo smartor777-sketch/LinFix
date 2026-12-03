@@ -367,13 +367,20 @@ def check_provider(
             "dns_protocol": protocol,
             "tested_domain": test_domain,
             "dns_server": "system DNS",
+            # canonical stage-1 output name; `dns_server` kept for compatibility
+            "tested_dns_server": "system DNS",
             "endpoint": "system",
             "addresses": addresses,
             "timing_ms": int((time.monotonic() - started) * 1000),
             "error": "" if addresses else "system DNS returned no A/AAAA",
+            # read-only system-DNS read; not a silent fallback; nothing applied
+            "nothing_applied": True,
             "system_dns_changed": False,
             "nfqws2_changed": False,
+            "mdig_changed": False,
             "tgwsproxy_changed": False,
+            "raw_dns_saved": False,
+            "apply_all": False,
         }
 
     if protocol == "plain":
@@ -442,14 +449,21 @@ def check_provider(
         "dns_protocol": protocol,
         "tested_domain": test_domain,
         "dns_server": server,
+        # canonical stage-1 output name; `dns_server` kept for compatibility
+        "tested_dns_server": server,
         "endpoint": endpoint,
         "tls_name": tls_name or None,
         "addresses": addresses,
         "timing_ms": int((time.monotonic() - started) * 1000),
         "error": error,
+        # nothing applied; no silent fallback; no raw DNS; no system change
+        "nothing_applied": True,
         "system_dns_changed": False,
         "nfqws2_changed": False,
+        "mdig_changed": False,
         "tgwsproxy_changed": False,
+        "raw_dns_saved": False,
+        "apply_all": False,
     }
 
 
@@ -679,9 +693,11 @@ def mdig_custom_resolve(
     results: list[dict[str, object]] = []
     ipv4: list[str] = []
     ipv6: list[str] = []
+    overall_started = time.monotonic()
     for domain in cleaned:
         addresses: list[str] = []
         error = ""
+        domain_started = time.monotonic()
         for family in MDIG_DNS_FAMILIES:
             try:
                 query = _mdig_make_query(mdig, domain, family, timeout)
@@ -699,27 +715,48 @@ def mdig_custom_resolve(
                 bucket = ipv6 if parsed.version == 6 else ipv4
                 if addr not in bucket:
                     bucket.append(addr)
+        domain_ok = bool(addresses)
         results.append(
             {
                 "domain": domain,
-                "ok": bool(addresses),
+                "tested_domain": domain,
+                "ok": domain_ok,
                 "addresses": addresses,
                 "error": error,
+                # no `timing_ms` lie: real monotonic measurement, per domain
+                "timing_ms": int((time.monotonic() - domain_started) * 1000),
             }
         )
 
     ipset_preview = sorted(set(ipv4)) + sorted(set(ipv6))
+    overall_ok = all(item["ok"] for item in results) if results else False
+    overall_error = ""
+    if not results:
+        overall_error = "нет допустимых доменов для mdig resolution"
+    elif not overall_ok:
+        overall_error = "; ".join(
+            f"{item['tested_domain']}: {item['error'] or 'no A/AAAA'}"
+            for item in results
+            if not item["ok"]
+        )[:300]
     return {
-        "ok": all(item["ok"] for item in results) if results else False,
+        "ok": overall_ok,
+        "error": overall_error,
         "dry_run": True,
         "dns_protocol": "plain",
         "dns_server": server_str,
+        # canonical stage-1 output name; `dns_server` kept for compatibility
+        "tested_dns_server": server_str,
+        "tested_domain": cleaned[0] if len(cleaned) == 1 else None,
+        "tested_domains": list(cleaned),
         "dns_port": 53,
         "tcp": tcp,
         "mdig": mdig,
         "domains_total": len(cleaned),
         "results": results,
         "skipped": skipped,
+        # no `timing_ms` lie: real monotonic measurement, whole call
+        "timing_ms": int((time.monotonic() - overall_started) * 1000),
         "ipv4": sorted(set(ipv4)),
         "ipv6": sorted(set(ipv6)),
         "ipset_preview": ipset_preview,
