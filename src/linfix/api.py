@@ -1804,13 +1804,24 @@ def nfqws2_mdig_apply_dry_apply(
             str(install_dir / "ipset" / "zapret-ip6.txt"),
         ] if (ipv4 or ipv6) else []
 
-    ok = bool(readiness.get("ok") and dry.get("ok") and backup.get("ok") and temp_candidate_ok and mdig_dns_mode != "custom_failed")
+    # `nfqws2_mdig_apply_dry_apply` makes NO system change and needs NO root.
+    # readiness.ok may be false ONLY because real `nfqws2_mdig_apply` would need
+    # root/helper; that must NOT fail this no-change pipeline.  Split readiness
+    # for real apply from read-only dry-apply readiness.
+    readiness_blockers = [b for b in (readiness.get("blockers") or []) if not str(b).startswith("root/helper required for real apply")]
+    readiness_ok_for_real_apply = bool(readiness.get("ok"))
+    readiness_ok_for_dry_apply = not readiness_blockers
+    ok = bool(readiness_ok_for_dry_apply and dry.get("ok") and backup.get("ok") and temp_candidate_ok and mdig_dns_mode != "custom_failed")
     return EXIT_OK, {
         "ok": ok, "nothing_applied": True, "nfqws2_changed": False, "mdig_changed": False,
         "system_dns_changed": False, "nftables_changed": False, "tgwsproxy_changed": False,
         "nfqws2_restart": False, "apply_all": False, "scope": "zapret_only", "raw_dns_saved": False,
         "no_silent_system_dns_fallback": True, "no_secrets": True,
-        "readiness_ok": bool(readiness.get("ok")), "readiness_code": rd_code,
+        "no_root_required_for_dry_apply": True, "root": readiness.get("root"), "helper_required_for_real_apply": readiness.get("helper_required", True),
+        "readiness_ok": readiness_ok_for_dry_apply, "readiness_ok_for_real_apply": readiness_ok_for_real_apply, "readiness_ok_for_dry_apply": readiness_ok_for_dry_apply,
+        "readiness_blockers": readiness.get("blockers") or [], "readiness_warnings": readiness.get("warnings") or [],
+        "real_apply_blockers": readiness.get("blockers") or [],
+        "readiness_code": rd_code,
         "dry_run_ok": bool(dry.get("ok")), "dry_run_code": dry_code,
         "backup_prep_ok": bool(backup.get("ok")), "backup_code": bk_code, "backup_nothing_applied": True,
         "nfqws2": nfqws2, "mdig": mdig, "nfqws2_base": str(nfqws2_base), "install_dir": str(install_dir),
