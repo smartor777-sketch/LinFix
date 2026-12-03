@@ -344,6 +344,14 @@ class DnsScreen:
         self.nfqws2_mdig_readiness_button.set_halign(Gtk.Align.START)
         common.pack(self.routing_box, self.nfqws2_mdig_readiness_button)
 
+        # `nfqws2_mdig_apply_dry_apply` no-change pipeline; NOT applying; no root
+        self.nfqws2_mdig_dry_apply_button = common.button(
+            _("⏳ dry-apply nfqws2 + mdig"), lambda _: self.nfqws2_mdig_apply_dry_apply()
+        )
+        self.nfqws2_mdig_dry_apply_button.set_hexpand(False)
+        self.nfqws2_mdig_dry_apply_button.set_halign(Gtk.Align.START)
+        common.pack(self.routing_box, self.nfqws2_mdig_dry_apply_button)
+
         self.scope_label = common.label(
             _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
             wrap=True,
@@ -614,6 +622,43 @@ class DnsScreen:
         def on_error(exc: Exception) -> None:
             restore()
             common.error(self.app, _("nfqws2 + mdig backup preview error: {err}").format(err=exc))
+
+        run_in_thread(job, on_done=done, on_error=on_error)
+
+    def nfqws2_mdig_apply_dry_apply(self) -> None:
+        """GTK `nfqws2_mdig_apply_dry_apply` no-change; NOTHING applied; no root."""
+
+        self.nfqws2_mdig_dry_apply_button.set_sensitive(False)
+        self.nfqws2_mdig_dry_apply_button.set_label(_("⏳ dry-apply…"))
+        self.status.set_text(_("⏳ dry-apply nfqws2 + mdig… no changes"))
+        common.toast(self.app, _("⏳ dry-apply…"))
+
+        cfg = self.app.cfg
+
+        def restore() -> None:
+            self.nfqws2_mdig_dry_apply_button.set_sensitive(True)
+            self.nfqws2_mdig_dry_apply_button.set_label(_("⏳ dry-apply nfqws2 + mdig"))
+
+        def job():
+            return api.nfqws2_mdig_apply_dry_apply(cfg, limit=5, timeout=5.0)
+
+        def done(result) -> None:
+            restore()
+            code, payload = result
+            formatted = _format_nfqws2_mdig_apply_dry_apply(payload)
+            full_text = formatted + "\n\n" + _dump_payload(payload)
+            self.status.set_text(formatted)
+            is_error = code != api.EXIT_OK or payload.get("ok") is False or payload.get("error")
+            common.scrollable_message(
+                self.app,
+                (str(payload.get("error")) + "\n\n" if payload.get("error") else "") + full_text,
+                title=_("nfqws2 + mdig dry-apply error") if is_error else _("nfqws2 + mdig dry-apply"),
+                message_type=Gtk.MessageType.ERROR if is_error else Gtk.MessageType.INFO,
+            )
+
+        def on_error(exc: Exception) -> None:
+            restore()
+            common.error(self.app, _("nfqws2 + mdig dry-apply error: {err}").format(err=exc))
 
         run_in_thread(job, on_done=done, on_error=on_error)
 
@@ -990,6 +1035,18 @@ def _format_nfqws2_mdig_dry_run(payload: dict) -> str:
             active=intercept.get("script_active_in_custom_d"), example=intercept.get("script_example_available"), udp=intercept.get("udp_sport_53_rules")),
         _("UDP53: {d}").format(d=udp.get("dns_extraction")),
         _("nfqws2 DNS: {dns}").format(dns=payload.get("nfqws2_dns")),
+    ]
+    return "\n".join(str(line) for line in lines)
+
+
+def _format_nfqws2_mdig_apply_dry_apply(payload: dict) -> str:
+    lines = [
+        _("nfqws2 + mdig dry-apply: ok={ok}").format(ok=payload.get("ok")),
+        _("NO system change; nothing_applied=true; nfqws2_changed=false; no root; no restart; no nftables; apply_all=false; scope=zapret_only"),
+        _("readiness dry={a}; real={b}; dry-run={c}; backup={d}; temp={e}").format(a=payload.get("readiness_ok_for_dry_apply"), b=payload.get("readiness_ok_for_real_apply"), c=payload.get("dry_run_ok"), d=payload.get("backup_prep_ok"), e=payload.get("temp_candidate_ok")),
+        _("mdig={mode}; ipv4={v4}; ipv6={v6}").format(mode=payload.get("mdig_dns_mode"), v4=payload.get("ipv4_count"), v6=payload.get("ipv6_count")),
+        _("would_write={w}; would_restart={r}; would_change_nftables={n}; would_enable_80_dns_intercept={i}").format(w=payload.get("would_write"), r=payload.get("would_restart"), n=payload.get("would_change_nftables"), i=payload.get("would_enable_80_dns_intercept")),
+        _("nfqws2={nfqws2}; mdig={mdig}; base={base}").format(nfqws2=payload.get("nfqws2"), mdig=payload.get("mdig"), base=payload.get("nfqws2_base")),
     ]
     return "\n".join(str(line) for line in lines)
 

@@ -1283,6 +1283,16 @@ class DnsInfoTests(unittest.TestCase):
         app.window.destroy()
 
 
+    def test_gtk_nfqws2_mdig_apply_dry_apply_readonly_no_root(self) -> None:
+        from linfix.gtk.app import NetFixApp
+        app=NetFixApp(); app.do_activate(); screen=app.window.screens["dns"]
+        payload={"ok": True, "nothing_applied": True, "nfqws2_changed": False, "readiness_ok_for_dry_apply": True, "readiness_ok_for_real_apply": False, "dry_run_ok": True, "backup_prep_ok": True, "temp_candidate_ok": True, "mdig_dns_mode": "system", "ipv4_count": 1, "ipv6_count": 0, "would_write": [], "would_restart": False, "would_change_nftables": False, "would_enable_80_dns_intercept": False, "nfqws2": "/opt/zapret2/nfq2/nfqws2", "mdig": "/opt/zapret2/mdig/mdig", "nfqws2_base": "/opt/zapret2", "apply_all": False, "scope": "zapret_only", "no_root_required_for_dry_apply": True}
+        sync=lambda job,on_done=None,on_error=None: on_done(job())
+        with patch("linfix.api.nfqws2_mdig_apply_dry_apply",return_value=(0,payload)) as da, patch("linfix.api.EXIT_OK",0), patch("linfix.gtk.screens.dns.run_in_thread",sync), patch("linfix.gtk.screens.common.toast"), patch("linfix.gtk.screens.common.error"), patch("linfix.gtk.screens.common.scrollable_message") as popup:
+            screen.nfqws2_mdig_apply_dry_apply()
+        da.assert_called_once(); popup.assert_called_once(); self.assertIn("nothing_applied=true",screen.status.get_text()); self.assertIn("nfqws2_changed=false",screen.status.get_text()); self.assertEqual(screen.nfqws2_mdig_dry_apply_button.get_label(),"⏳ dry-apply nfqws2 + mdig"); app.window.destroy()
+
+
 class MessageCopyTests(unittest.TestCase):
     def test_scrollable_message_vertical_scroll_and_copy(self) -> None:
         from linfix.gtk.screens import common
