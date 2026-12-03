@@ -1250,6 +1250,23 @@ class DnsInfoTests(unittest.TestCase):
         app.window.destroy()
 
 
+    def test_gtk_nfqws2_mdig_backup_preview_readonly(self) -> None:
+        from linfix.gtk.app import NetFixApp
+        app = NetFixApp(); app.do_activate(); screen = app.window.screens["dns"]
+        payload = {"ok": True, "nothing_applied": True, "nfqws2_changed": False, "nfqws2": "/opt/zapret2/nfq2/nfqws2", "mdig": "/opt/zapret2/mdig/mdig", "qnum": 200, "nfqws2_dry_run": {"ok": True}, "80_dns_intercept": {"script_active_in_custom_d": False, "script_example_available": True, "udp_sport_53_rules": False}, "backup_dir": "/var/lib/linfix/backups/nfqws2-mdig", "backup_targets": [1], "rollback_plan": [1], "apply_gates": [1], "scope": "zapret_only", "apply_all": False}
+        sync = lambda job, on_done=None, on_error=None: on_done(job())
+        with patch("linfix.api.nfqws2_mdig_backup_preview", return_value=(0, payload)) as bp, \
+                patch("linfix.api.EXIT_OK", 0), patch("linfix.gtk.screens.dns.run_in_thread", sync), \
+                patch("linfix.gtk.screens.common.toast"), patch("linfix.gtk.screens.common.error"), \
+                patch("linfix.gtk.screens.common.scrollable_message") as popup:
+            screen.nfqws2_mdig_backup_preview()
+        bp.assert_called_once(); popup.assert_called_once()
+        self.assertIn("nothing_applied=true", screen.status.get_text())
+        self.assertIn("nfqws2_changed=false", screen.status.get_text())
+        self.assertEqual(screen.nfqws2_mdig_backup_button.get_label(), "⏳ backup preview nfqws2 + mdig")
+        app.window.destroy()
+
+
 class MessageCopyTests(unittest.TestCase):
     def test_scrollable_message_vertical_scroll_and_copy(self) -> None:
         from linfix.gtk.screens import common

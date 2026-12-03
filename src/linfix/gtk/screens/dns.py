@@ -328,6 +328,14 @@ class DnsScreen:
         self.nfqws2_mdig_button.set_halign(Gtk.Align.START)
         common.pack(self.routing_box, self.nfqws2_mdig_button)
 
+        # read-only backup-prep; NOT applying; `nfqws2_changed=false`
+        self.nfqws2_mdig_backup_button = common.button(
+            _("⏳ backup preview nfqws2 + mdig"), lambda _: self.nfqws2_mdig_backup_preview()
+        )
+        self.nfqws2_mdig_backup_button.set_hexpand(False)
+        self.nfqws2_mdig_backup_button.set_halign(Gtk.Align.START)
+        common.pack(self.routing_box, self.nfqws2_mdig_backup_button)
+
         self.scope_label = common.label(
             _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
             wrap=True,
@@ -563,6 +571,43 @@ class DnsScreen:
 
     def _show_provider_list_info(self, _button=None) -> None:
         self.provider_list_info_popover.popup()
+
+    def nfqws2_mdig_backup_preview(self) -> None:
+        """GTK read-only backup-prep `nfqws2_mdig_backup_preview`; NOTHING applied."""
+
+        self.nfqws2_mdig_backup_button.set_sensitive(False)
+        self.nfqws2_mdig_backup_button.set_label(_("⏳ backup preview…"))
+        self.status.set_text(_("⏳ nfqws2 + mdig backup preview…"))
+        common.toast(self.app, _("⏳ backup preview…"))
+
+        cfg = self.app.cfg
+
+        def restore() -> None:
+            self.nfqws2_mdig_backup_button.set_sensitive(True)
+            self.nfqws2_mdig_backup_button.set_label(_("⏳ backup preview nfqws2 + mdig"))
+
+        def job():
+            return api.nfqws2_mdig_backup_preview(cfg)
+
+        def done(result) -> None:
+            restore()
+            code, payload = result
+            formatted = _format_nfqws2_mdig_backup_preview(payload)
+            full_text = formatted + "\n\n" + _dump_payload(payload)
+            self.status.set_text(formatted)
+            is_error = code != api.EXIT_OK or payload.get("ok") is False or payload.get("error")
+            common.scrollable_message(
+                self.app,
+                (str(payload.get("error")) + "\n\n" if payload.get("error") else "") + full_text,
+                title=_("nfqws2 + mdig backup preview error") if is_error else _("nfqws2 + mdig backup preview"),
+                message_type=Gtk.MessageType.ERROR if is_error else Gtk.MessageType.INFO,
+            )
+
+        def on_error(exc: Exception) -> None:
+            restore()
+            common.error(self.app, _("nfqws2 + mdig backup preview error: {err}").format(err=exc))
+
+        run_in_thread(job, on_done=done, on_error=on_error)
 
     def nfqws2_mdig_dry_run(self) -> None:
         """GTK A2 SAFE dry-run `nfqws2 --dry-run` + `nfqws2 + mdig`; NOTHING applied."""
@@ -900,6 +945,21 @@ def _format_nfqws2_mdig_dry_run(payload: dict) -> str:
             active=intercept.get("script_active_in_custom_d"), example=intercept.get("script_example_available"), udp=intercept.get("udp_sport_53_rules")),
         _("UDP53: {d}").format(d=udp.get("dns_extraction")),
         _("nfqws2 DNS: {dns}").format(dns=payload.get("nfqws2_dns")),
+    ]
+    return "\n".join(str(line) for line in lines)
+
+
+def _format_nfqws2_mdig_backup_preview(payload: dict) -> str:
+    intercept = payload.get("80_dns_intercept") or {}
+    lines = [
+        _("nfqws2 + mdig backup preview: ok={ok}").format(ok=payload.get("ok")),
+        _("READ-ONLY; nothing_applied=true; nfqws2_changed=false; mdig_changed=false; system_dns_changed=false; nftables_changed=false; nfqws2_restart=false; apply_all=false; scope=zapret_only"),
+        _("nfqws2={nfqws2}; mdig={mdig}; qnum={qnum}").format(nfqws2=payload.get("nfqws2"), mdig=payload.get("mdig"), qnum=payload.get("qnum")),
+        _("nfqws2 --dry-run ok={ok}").format(ok=(payload.get("nfqws2_dry_run") or {}).get("ok")),
+        _("80-dns-intercept active={active}; example={example}; udp_sport_53={udp}").format(active=intercept.get("script_active_in_custom_d"), example=intercept.get("script_example_available"), udp=intercept.get("udp_sport_53_rules")),
+        _("backup_dir={dir}").format(dir=payload.get("backup_dir")),
+        _("backup targets={n}; rollback={r}; apply_gates={g}").format(n=len(payload.get("backup_targets") or []), r=len(payload.get("rollback_plan") or []), g=len(payload.get("apply_gates") or [])),
+        _("no silent system-DNS fallback; no secrets; kws2/kws4/TgWsProxy excluded"),
     ]
     return "\n".join(str(line) for line in lines)
 
