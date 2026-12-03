@@ -1873,11 +1873,18 @@ def nfqws2_mdig_apply_helper(
     rd_code, readiness = nfqws2_mdig_apply_readiness(
         cfg, domains=domains, limit=limit, timeout=timeout, service=service, nfqws2_path=nfqws2_path, mdig_path=mdig_path
     )
+    da_code, dry_apply = nfqws2_mdig_apply_dry_apply(
+        cfg, domains=domains, limit=limit, timeout=timeout, service=service, nfqws2_path=nfqws2_path, mdig_path=mdig_path
+    )
+    safe_dry_apply = {
+        "ok": bool(dry_apply.get("ok")), "nothing_applied": True, "nfqws2_changed": False,
+        "apply_all": False, "scope": "zapret_only", "code": da_code, "payload": dry_apply,
+    }
 
     if not explicit_confirm:
-        return EXIT_ERROR, {"ok": False, "error": "explicit_confirm=true required; nothing applied", "nfqws2_changed": False, "apply_all": False, "scope": "zapret_only", "readiness": readiness, "readiness_code": rd_code}
+        return EXIT_ERROR, {"ok": False, "error": "explicit_confirm=true required; nothing applied", "nfqws2_changed": False, "apply_all": False, "scope": "zapret_only", "readiness": readiness, "readiness_code": rd_code, "nfqws2_mdig_apply_dry_apply": safe_dry_apply, "nfqws2_changed": False, "nothing_applied": True, "apply_all": False, "scope": "zapret_only"}
     if not readiness.get("ok"):
-        return EXIT_ERROR, {"ok": False, "error": "readiness failed; nothing applied", "nfqws2_changed": False, "apply_all": False, "scope": "zapret_only", "readiness": readiness, "readiness_code": rd_code}
+        return EXIT_ERROR, {"ok": False, "error": "readiness failed; nothing applied", "nfqws2_changed": False, "apply_all": False, "scope": "zapret_only", "readiness": readiness, "readiness_code": rd_code, "nfqws2_mdig_apply_dry_apply": safe_dry_apply, "nfqws2_changed": False, "nothing_applied": True, "apply_all": False, "scope": "zapret_only"}
     if not util.is_root():
         return EXIT_NO_RIGHTS, {"ok": False, "error": "root/helper required; nothing applied", "nfqws2_changed": False, "apply_all": False, "scope": "zapret_only", "root": False, "helper_required": True, "readiness": readiness}
 
@@ -1947,7 +1954,7 @@ def nfqws2_mdig_apply(
             "ok": False, "error": "A2 apply readiness failed; nothing applied; `nfqws2_changed=false`; see blockers",
             "nfqws2_changed": False, "mdig_changed": False, "system_dns_changed": False,
             "apply_all": False, "scope": "zapret_only", "nfqws2_restart": False,
-            "readiness": readiness, "readiness_code": rd_code,
+            "readiness": readiness, "readiness_code": rd_code, "nfqws2_mdig_apply_dry_apply": safe_dry_apply, "nfqws2_changed": False, "nothing_applied": True, "apply_all": False, "scope": "zapret_only",
             "dry_run_precheck": dry.get("ok"), "backup_prep_ok": bk_code == EXIT_OK,
         }
 
