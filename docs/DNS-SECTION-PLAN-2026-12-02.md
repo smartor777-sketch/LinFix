@@ -407,17 +407,8 @@ OpenDNS (Cisco Umbrella) 2.8.67.222.222
 
 ### Порядок реализации
 
-1. **Custom DNS + arbitrary domain list**, safe first:
-   - `mdig -f`, stdin, `dig`, `dns.check_provider`, `A/AAAA`;
-   - no system changes;
-   - no silent system fallback;
-   - max `5/10/20`, no `all`;
-   - output `tested_domain`, `tested_dns_server`, `dns_protocol`, `timing_ms`, `ok`, `error`.
-2. **`mdig` custom DNS wrapper**:
-   - `mdig --dns-make-query` + custom `dig`/DoT/DoH + `mdig --dns-parse-query`;
-   - packaged wrapper; no arbitrary shell from config;
-   - custom `MDIG` usage only if service explicitly uses it;
-   - `nfqws2_changed=false` until separate apply.
+1. **Custom DNS + arbitrary domain list**, safe first: `mdig -f`, stdin, `dig`, `dns.check_provider`, `A/AAAA`; no system changes; no silent system fallback; max `5/10/20`, no `all`; output `tested_domain`, `tested_dns_server`, `dns_protocol`, `timing_ms`, `ok`, `error`. **safe `1` implemented `1.0.6` (`mdig_custom_resolve`, `mdig_dns_dry_run`, `check_provider`, `nfqws2_mdig_dry_run` `3.1`); `nfqws2`-path `scope=zapret_only`; `nfqws2_changed=false`; no raw DNS; no secrets; nothing applied. Residual `3.1` output, `3.5`, `4`, `7`.** See canonical `1`.
+2. **`mdig` custom DNS wrapper**: `mdig --dns-make-query` + custom `dig`/DoT/DoH + `mdig --dns-parse-query`; packaged wrapper; no arbitrary shell from config; custom `MDIG` usage only if service explicitly uses it; `nfqws2_changed=false` until separate apply. **packaged `linfix-mdig-wrapper`, `mdig --dns-make-query`+`mdig --dns-parse-query`, pure-Python raw relay instead of `dig`/system DNS, `nfqws2_changed=false until separate apply` implemented `1.0.6`; `MDIG` not set; no arbitrary shell; no raw DNS. Residual custom `dig`+`dot`/`doh`-mdig `mdig --dns-parse-query`, raw-DNS wire/RFC8484 fallback.** See canonical `2`.
 3. **Zapret-only `nfqws2` integration**:
    - per-domain routing only Zapret-listed domains;
    - `mdig` custom DNS for hostlist resolution;
@@ -459,11 +450,30 @@ OpenDNS (Cisco Umbrella) 2.8.67.222.222
 ### `0`. Подготовка / инварианты (setup, не отдельный этап `1`)
 `nothing applied`, `nfqws2_changed=false`, `mdig_changed=false`, `nfqws2_restart=false`, `nftables_changed=false`, `system_dns_changed=false`, `apply_all=false`, `scope=zapret_only`, no silent system-DNS fallback, no raw DNS, no secrets; `nfqws2` системный DNS не меняется; `nfqws2_base=/opt/zapret2`, `qnum`. **`nfqws2` droproot `UID=2147483647`** (`0x7FFFFFFF`, `can_drop_root`); `test_list_files` `file_open_test(O_RDONLY)` `--hostlist`/`--ipset` после `setuid`; private `0700` temp нечитаем → `file_open_test` + `cannot access hostlist`; **LinFix `1.0.6 os.chmod(tmp_path,0o755)`**; baseline `nfqws2 --dry-run` без hostlist ≠ smoke; `nfqws2_changed=true` only `4.1`.
 
-### `1`. Custom DNS + arbitrary domain list (safe first) — **частично, не полностью** (original `1`)
-safe `nfqws2_mdig_dry_run`, `mdig_dns_dry_run`, `dns.mdig_custom_resolve`, `mdig`, `dig`, `dns.check_provider`, A/AAAA, no system changes, no silent fallback, no raw DNS, `nfqws2_changed=false`. **Не полностью:** `scope=zapret_only` для `nfqws2`-пути; output contract `tested_domain`, `tested_dns_server`, `dns_protocol`, `timing_ms`, `ok`, `error` не гарантирован; no `timing_ms`, no `tested_domain`, единый `tested_dns_server`, `dns_protocol` DoT/DoH mdig; `nfqws2_changed=false until separate apply` (`4.1`).
+### `1`. Custom DNS + arbitrary domain list (safe first) — **safe `1` implemented `1.0.6`; residual `3.1`/`3.5`/`4`/`7`** (original `1`)
 
-### `2`. `mdig` custom DNS wrapper — **частично, не полностью** (original `2`)
-`mdig --dns-make-query` + `mdig --dns-parse-query`, raw-DNS relay instead of `dig`/system DNS, `dns_protocol=plain`, no silent fallback, `nfqws2_changed=false until separate apply`, `mdig_changed=false`, no raw DNS. **Не полностью:** packaged `mdig` wrapper not added; `MDIG` not set; custom `MDIG` only if service explicitly uses; custom `dig`, DoT/DoH for mdig; raw DNS wire/RFC8484 fallback; no silent downgrade; `nfqws2` extraction plain UDP53 (`3.5`).
+**1. Custom DNS + arbitrary domain list, safe first.** Original `docs/DNS-SECTION-PLAN-2026-12-02.md` `1`. LinFix `1.0.6`; safe.
+
+**Implemented (safe `1.0.6`):**
+- `mdig -f`, stdin, `@server`, `dig`, `dns.check_provider`, `A/AAAA`; **arbitrary valid cleaned domain list** (`dns.mdig_custom_resolve`, `linfix-mdig-wrapper`; `_clean_domain`, no wildcard, no IP-as-domain; not apps; not `kws2/kws4`-auto-filtered here; `kws2/kws4`+TgWsProxy exclusion is `nfqws2`-path `3.1`, not stage `1` raw);
+- **no system changes**; no silent system-DNS fallback; **no silent custom→system**; no silent downgrade; no raw DNS persisted; no secrets; no arbitrary shell; nothing applied;
+- **no `all`; `max 5/10/20`** for `nfqws2_mdig_dry_run`/`mdig_dns_dry_run` (`limit`); **`max_domains` cap `MDIG_MAX_DOMAINS=20`** for raw `mdig_custom_resolve`/wrapper; `nfqws2_changed=false`, `mdig_changed=false`, `system_dns_changed=false`, `tgwsproxy_changed=false`, `raw_dns_saved=false`, `apply_all=false`, `nothing_applied=true`;
+- **output contract `tested_domain`, `tested_dns_server`, `dns_protocol`, `timing_ms`, `ok`, `error`** (real `time.monotonic`, not fake; `dns_server` kept for compatibility; per-domain `results[]`; `mdig_custom_resolve`, `mdig_dns_dry_run`, `check_provider`, `mdig_wrapper`);
+- `nfqws2 + mdig` `nfqws2_mdig_dry_run` `3.1` safe (`nfqws2_mdig_smoke.ok`=rc0 NOT IP, `nfqws2_mdig_dns_ok`, `ipset_loaded`, `mdig_system_smoke`, `1.0.6 os.chmod`, `nfqws2_changed=false`) — **separate `scope=zapret_only`, `kws2/kws4`+TgWsProxy/CF+telegram excluded**; `nfqws2` own system DNS; `nfqws2_changed=false until separate apply` (`4.1`); `nfqws2` filtering `--hostlist/--ipset` separate.
+
+**Остаток (не блокирует безопасную часть; см. `3.1`,`3.5`,`4`,`7`):** `nfqws2_mdig_dry_run.output` не равен stage-`1` output (`mdig_custom_dry_run` subset; `nfqws2_mdig_smoke`,`mdig_system_smoke`); `nfqws2`-path `scope=zapret_only` + exclusions; `tested_domain` top-level `null` for multi (`results[]`); `dns_protocol` mdig-channel `plain` (`dot`/`doh` отдельно `check_provider`, no silent); `nfqws2_changed=true` only `4.1`; `nfqws2` system DNS not changed.
+
+### `2`. `mdig` custom DNS wrapper — **packaged safe `2` implemented `1.0.6`; residual `dig`/`dot`/`doh`-mdig + raw-DNS fallback; `nfqws2_changed=false until `4.1`** (original `2`)
+
+**2. `mdig` custom DNS wrapper.** Original `docs/DNS-SECTION-PLAN-2026-12-02.md` `2`. LinFix `1.0.6`; safe. Builds on `1`.
+
+**Implemented (safe `1.0.6`):**
+- official **`mdig --dns-make-query=<domain> [--family=4|6]`** + **`mdig --dns-parse-query`** (`mdig --family=4|6|46`, `@server`, `+tcp`);
+- `mdig --dns-make-query | <arbitrary custom transport> | mdig --dns-parse-query`; **custom transport** = pure-Python raw plain-DNS relay `_send_plain_dns` to explicit IP server, **instead of `dig`/system DNS**, no silent system-DNS fallback, no silent downgrade, no raw DNS persisted/returned, raw in memory only; `dns_protocol=plain`, `dns_port=53`, `tcp`, no system change; truncated UDP→TCP once (no system fallback);
+- **packaged wrapper** `linfix-mdig-wrapper` (`src/linfix/mdig_wrapper.py`, `[project.scripts]`, `python3 -m linfix.mdig_wrapper`, `linfix-mdig-wrapper/v1`); `mdig_make_query`, `mdig_parse_query`, `send_plain_dns`, `mdig_custom_resolve`, `check_provider`; arbitrary domains, `-f`, stdin, no `all`, cap ≤20, explicit IP `--server`, `--mdig`, `--tcp`, `--schema`; **no arbitrary shell from config**; **`MDIG` not set**; custom `MDIG` **only if a service explicitly uses it** (LinFix does not); **`nfqws2_changed=false until separate apply` (`4.1`)**; `mdig_changed=false`, `system_dns_changed=false`, nothing applied; no `nfqws2` change/restart;
+- `dns.check_provider(plain|dot|doh, no fallback)` separate; `dns_protocol=plain|dot|doh`, `dig`, no silent downgrade/fallback; **not silently combined with mdig `--dns-parse-query`.**
+
+**Остаток:** `mdig --dns-make-query` + **custom `dig`** + `mdig --dns-parse-query`, **`dot`/`doh` inside mdig-channel + `mdig --dns-parse-query`**, **raw DNS wire/RFC8484 fallback if `dig` unavailable** не добавлены (`dig` not used in `mdig_custom_resolve`; pure-Python relay; `dot`/`doh` отдельно `check_provider`, no fallback); `nfqws2` DNS extraction plain UDP53 (`3.5`); `nfqws2_changed=true` only `4.1`.
 
 ### `3`. Zapret-only `nfqws2` integration (`nfqws2 + mdig`) (original `3`; safe → `3.5`,`3.6`)
 `nfqws2 + mdig` smoke not only `dig`; `nfqws2_changed=false` until `4.1`; per-domain Zapret-only; `mdig` custom for hostlist; `kws2/kws4`, TgWsProxy/CF excluded. **Подэтапы (реальный порядок):**
@@ -490,4 +500,4 @@ app discovery + domain extraction + secret-safe; namespaces/unshare/proxy; `nfta
 ### `7`. Optional protocol hardening (original `7`; **not implemented**)
 `dns_protocol=plain|dot|doh`, `DNSSEC`, `bootstrap`, `tls_name`, endpoint validation; no silent downgrade/fallback; raw DNS wire/RFC8484 fallback; `nfqws2` DNS extraction plain UDP53 (`3.5`).
 
-**Текущая позиция:** `0`✅; `1` частично; `2` частично; `3.1`✅; `3.2`,`3.3`,`3.4`✅ safe read-only/no-change; `3.5`❌ read-only audit; `3.6`❌; `4.1` реализован, not executed, `not_gtk_wired`; `4.2`❌; `5`,`6`,`7`❌. **Практически сейчас:** `3.1`→`3.2`→`3.3`→`3.4` (no-change); затем `3.5`; затем `4.1` separate явно; затем `4.2`. `nothing applied`, `nfqws2_changed=false`, `apply_all=false`, `scope=zapret_only`.
+**Текущая позиция:** `0`✅; `1` safe `1.0.6` (residual `3.1`/`3.5`/`4`/`7`); `2` packaged safe `1.0.6` (residual `dig`/`dot`/`doh`-mdig + raw-DNS fallback); `3.1`✅; `3.2`,`3.3`,`3.4`✅ safe read-only/no-change; `3.5`❌ read-only audit; `3.6`❌; `4.1` реализован, not executed, `not_gtk_wired`; `4.2`❌; `5`,`6`,`7`❌. **Практически сейчас:** `3.1`→`3.2`→`3.3`→`3.4` (no-change); затем `3.5`; затем `4.1` separate явно; затем `4.2`. `nothing applied`, `nfqws2_changed=false`, `apply_all=false`, `scope=zapret_only`.
