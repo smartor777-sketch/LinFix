@@ -1411,11 +1411,16 @@ def nfqws2_mdig_dry_run(
     intercept = _audit_80_dns_intercept(install_dir, effective_qnum)
 
     ok = bool(nfqws2_baseline_ok and nfqws2_mdig_ok and mdig_system["ok"])
+    # `nfqws2_mdig_smoke.ok` is `nfqws2 --dry-run` rc=0, NOT `mdig` found IPs;
+    # separate explicit `nfqws2_mdig_dns_ok` + `ipset_loaded`.
+    nfqws2_mdig_dns_ok = bool(mdig_system["ok"])
+    ipset_loaded = bool(mdig_system.get("ipv4") or mdig_system.get("ipv6"))
     return EXIT_OK, {
         **base_flags,
         "ok": ok,
+        "nfqws2_mdig_dns_ok": nfqws2_mdig_dns_ok,
         "nfqws2_baseline_dry_run": {"ok": nfqws2_baseline_ok, "output": nfqws2_baseline},
-        "nfqws2_mdig_smoke": {"ok": nfqws2_mdig_ok, "output": nfqws2_mdig, "mdig_dns": "system current for temp ipset; `nfqws2` NOT changed; `mdig` NOT changed"},
+        "nfqws2_mdig_smoke": {"ok": nfqws2_mdig_ok, "nfqws2_ok": nfqws2_mdig_ok, "mdig_dns_ok": nfqws2_mdig_dns_ok, "ipset_loaded": ipset_loaded, "note": "`ok`=nfqws2 --dry-run rc=0, NOT `mdig` found IPs", "output": nfqws2_mdig, "mdig_dns": "system current for temp ipset; `nfqws2` NOT changed; `mdig` NOT changed"},
         "mdig_system_smoke": mdig_system,
         "mdig_custom_dry_run": mdig_custom,
         "dns_mode": dns_cfg.mode,
