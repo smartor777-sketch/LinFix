@@ -1234,7 +1234,8 @@ class DnsInfoTests(unittest.TestCase):
                 patch("linfix.api.nfqws2_mdig_dry_run", return_value=(0, payload)) as dry, \
                 patch("linfix.api.EXIT_OK", 0), \
                 patch("linfix.gtk.screens.dns.run_in_thread", sync), \
-                patch("linfix.gtk.screens.common.toast"), patch("linfix.gtk.screens.common.error") as err:
+                patch("linfix.gtk.screens.common.toast"), patch("linfix.gtk.screens.common.error") as err, \
+                patch("linfix.gtk.screens.common.scrollable_message") as popup:
             screen.nfqws2_mdig_dry_run()
         err.assert_not_called()
         dry.assert_called_once()
@@ -1245,10 +1246,40 @@ class DnsInfoTests(unittest.TestCase):
         self.assertIn("UDP", text)
         self.assertIn("apply_all=false", text)
         self.assertEqual(screen.nfqws2_mdig_button.get_label(), "⏳ Safe dry-run nfqws2 + mdig")
+        popup.assert_called_once()  # resizable scroll + Copy popup
         app.window.destroy()
 
 
 class MessageCopyTests(unittest.TestCase):
+    def test_scrollable_message_vertical_scroll_and_copy(self) -> None:
+        from linfix.gtk.screens import common
+        instances = []
+        class FakeDialog:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs; self.buttons = []; self.destroyed = False
+                self.content = type("C", (), {"pack_start": lambda *a, **k: None})()
+                self._responses = iter([Gtk.ResponseType.APPLY, Gtk.ResponseType.OK])
+                instances.append(self)
+            def get_content_area(self): return self.content
+            def add_button(self, label, response): self.buttons.append((label, response))
+            def set_resizable(self, v): self.resizable = v
+            def set_default_size(self, w, h): self.size = (w, h)
+            def run(self): return next(self._responses)
+            def destroy(self): self.destroyed = True
+        class FakeClipboard:
+            def __init__(self): self.copied = None
+            def set_text(self, text, length): self.copied = (text, length)
+        app = type("App", (), {})()
+        app.window = type("Window", (), {"statusbar": type("S", (), {"push": lambda *a, **k: None, "get_context_id": lambda *a: 0})()})()
+        clipboard = FakeClipboard()
+        with patch.object(common.Gtk, "Dialog", FakeDialog), \
+                patch.object(common.Gtk.Clipboard, "get_for_display", return_value=clipboard):
+            common.scrollable_message(app, "nfqws2 + mdig output\n" + "x" * 5000, title="nfqws2 + mdig")
+        d = instances[0]
+        self.assertTrue(d.resizable)
+        self.assertIn(("Копировать", Gtk.ResponseType.APPLY), d.buttons)
+        self.assertEqual(clipboard.copied[0], "nfqws2 + mdig output\n" + "x" * 5000)  # full text copied
+
     def test_message_has_copy_button_and_copies_text(self) -> None:
         from linfix.gtk.screens import common
 

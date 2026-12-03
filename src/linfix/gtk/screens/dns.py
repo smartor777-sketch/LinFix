@@ -593,14 +593,17 @@ class DnsScreen:
             restore()
             code, payload = result
             formatted = _format_nfqws2_mdig_dry_run(payload)
+            full_text = formatted + "\n\n" + _dump_payload(payload)
             self.status.set_text(formatted)
-            if code != api.EXIT_OK or payload.get("ok") is False or payload.get("error"):
-                # error window with copyable text + full safe dry-run diagnostics
-                common.error(
-                    self.app,
-                    str(payload.get("error") or _("nfqws2 + mdig dry-run ok=false"))
-                    + "\n\n" + formatted + "\n\n" + _dump_payload(payload),
-                )
+            is_error = code != api.EXIT_OK or payload.get("ok") is False or payload.get("error")
+            # resizable + vertical scroll + Copy + full safe dry-run diagnostics
+            common.scrollable_message(
+                self.app,
+                (str(payload.get("error")) + "\n\n" if payload.get("error") else "")
+                + full_text,
+                title=_("nfqws2 + mdig dry-run error") if is_error else _("nfqws2 + mdig safe dry-run"),
+                message_type=Gtk.MessageType.ERROR if is_error else Gtk.MessageType.INFO,
+            )
 
         def on_error(exc: Exception) -> None:
             restore()

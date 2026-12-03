@@ -179,6 +179,62 @@ def error(app, text: str) -> None:
     message(app, text, message_type=Gtk.MessageType.ERROR)
 
 
+def scrollable_message(app, text: str, *, title: str | None = None, message_type: "Gtk.MessageType" = None) -> None:
+    """Resizable scrollable status/result window + Copy button + `common.toast`.
+
+    `Gtk.Dialog` + `Gtk.ScrolledWindow(vertical=ALWAYS, no horizontal)`;
+    `Gtk.Label` `WORD_CHAR` no selection blue; Copy copies FULL text.  (Gtk.Popover
+    is not resizable/scrollable; `common.message` has no scroll; use this for
+    long `nfqws2 + mdig` output.)
+    """
+
+    if app.window is None:
+        return
+    if message_type is None:
+        message_type = Gtk.MessageType.INFO
+    dialog = Gtk.Dialog(
+        title=title or _("Результат"),
+        transient_for=app.window,
+        flags=Gtk.DialogFlags.MODAL,
+    )
+    dialog.set_resizable(True)
+    dialog.set_default_size(760, 520)
+    label = Gtk.Label(label=text, xalign=0.0, yalign=0.0)
+    label.set_line_wrap(True)
+    label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+    label.set_width_chars(0)
+    label.set_hexpand(True)
+    label.set_vexpand(True)
+    label.set_selectable(False)
+    label.set_can_focus(False)
+    scrolled = Gtk.ScrolledWindow()
+    scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.ALWAYS)
+    scrolled.set_shadow_type(Gtk.ShadowType.NONE)
+    scrolled.set_overlay_scrolling(False)
+    scrolled.set_margin_start(12)
+    scrolled.set_margin_end(12)
+    scrolled.set_margin_top(12)
+    scrolled.set_margin_bottom(12)
+    scrolled.set_hexpand(True)
+    scrolled.set_vexpand(True)
+    scrolled.add(label)
+    dialog.get_content_area().pack_start(scrolled, True, True, 0)
+    dialog.add_button(_("OK"), Gtk.ResponseType.OK)
+    dialog.add_button(_("Копировать"), Gtk.ResponseType.APPLY)
+    scrolled.show_all()
+    copied = False
+    while True:
+        response = dialog.run()
+        if response != Gtk.ResponseType.APPLY:
+            break
+        clipboard = Gtk.Clipboard.get_for_display(Gdk.Display.get_default(), Gdk.SELECTION_CLIPBOARD)
+        clipboard.set_text(text, len(text.encode("utf-8")))
+        copied = True
+    dialog.destroy()
+    if copied:
+        toast(app, _("Текст скопирован"))
+
+
 def screen_box(title: str, *children: Gtk.Widget, spacing: int = 12, margin: int = 16) -> Gtk.Box:
     result = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
     result.set_margin_top(margin)
