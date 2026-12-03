@@ -1325,8 +1325,9 @@ def nfqws2_mdig_dry_run(
         return EXIT_NOT_INSTALLED, {"ok": False, "error": "mdig не найден (`/opt/zapret2/mdig/mdig`)", "dry_run": True, "nfqws2_changed": False}
 
     dns_cfg = getattr(cfg, "dns", None) or config.DnsConfig()
-    install_dir = getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2") or "/opt/zapret2"
-    effective_qnum = qnum if qnum is not None else _read_zapret_qnum(Path(install_dir) / "config", default=200)
+    configured_install_dir = getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2") or "/opt/zapret2"
+    install_dir = _nfqws2_base_dir(nfqws2, configured_install_dir, default=configured_install_dir)
+    effective_qnum = qnum if qnum is not None else _read_zapret_qnum(install_dir / "config", default=200)
 
     # --- collect domains (Zapret-only exclusions; kws2/kws4; TgWsProxy/CF; telegram)
     if domains is not None:
@@ -1481,6 +1482,25 @@ def _mdig_system_smoke(mdig: str, hostlist_file: Path, timeout: float) -> dict[s
     }
 
 
+def _nfqws2_base_dir(nfqws2: str | None, configured_install_dir: str | Path | None, default: str = "/opt/zapret2") -> Path:
+    """Real zapret base dir: prefer `nfqws2` binary location over configured install_dir.
+
+    `nfqws2` is `/opt/zapret2/nfq2/nfqws2`; configured `cfg.zapret.install_dir`
+    can still say `/opt/zapret`.  `80-dns-intercept`, `QNUM`, ipset, config must
+    be checked against the SAME base as `nfqws2`.
+    """
+
+    if nfqws2:
+        binary = Path(nfqws2)
+        if binary.parent.name in {"nfq2", "nfq", "nfqws2", "nfqws"}:
+            return binary.parent.parent
+        if (binary.parent.parent / "init.d").exists() or (binary.parent.parent / "config").exists():
+            return binary.parent.parent
+    if configured_install_dir:
+        return Path(configured_install_dir)
+    return Path(default)
+
+
 def _read_zapret_qnum(config_path: Path, *, default: int = 200) -> int:
     try:
         text = config_path.read_text(encoding="utf-8", errors="replace")
@@ -1547,7 +1567,7 @@ def nfqws2_mdig_backup_preview(
 
     nfqws2 = dns.find_nfqws2(nfqws2_path)
     mdig = dns.find_mdig(mdig_path)
-    zapret_install = Path(install_dir or getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2") or "/opt/zapret2")
+    zapret_install = _nfqws2_base_dir(nfqws2, install_dir or getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2"), default="/opt/zapret2")
     effective_qnum = qnum if qnum is not None else _read_zapret_qnum(zapret_install / "config", default=200)
 
     backup_dir = Path(backup_root or str(dns.default_state_dir() / "backups" / "nfqws2-mdig"))
@@ -1661,8 +1681,11 @@ def nfqws2_mdig_apply(
         return EXIT_NOT_INSTALLED, {"ok": False, "error": "nfqws2/mdig не найден", "nfqws2_changed": False}
 
     dns_cfg = getattr(cfg, "dns", None) or config.DnsConfig()
-    install_dir = Path(getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2") or "/opt/zapret2")
-    qnum = _read_zapret_qnum(install_dir / "config", default=200)
+    # real apply uses `nfqws2`'s actual install dir for `nfqws2`/`mdig` files...
+    nfqws2_base = _nfqws2_base_dir(nfqws2, getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2"), default="/opt/zapret2")
+    # ...but `nfqws2_mdig_apply` applies to explicit `install_dir` (backed up first)
+    install_dir = Path(getattr(getattr(cfg, "zapret", None), "install_dir", str(nfqws2_base)) or str(nfqws2_base))
+    qnum = _read_zapret_qnum(nfqws2_base / "config", default=_read_zapret_qnum(install_dir / "config", default=200))
 
     # --- safe dry-run FIRST
     dry_code, dry = nfqws2_mdig_dry_run(cfg, domains=domains, limit=limit, timeout=timeout, nfqws2_path=nfqws2, mdig_path=mdig, qnum=qnum)
