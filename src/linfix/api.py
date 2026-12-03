@@ -1804,9 +1804,10 @@ def nfqws2_mdig_apply_dry_apply(
         ipset4_tmp.write_text("\n".join(ipv4) + "\n", encoding="utf-8"); ipset6_tmp.write_text("\n".join(ipv6) + "\n", encoding="utf-8")
         ok_tmp, tmp_output = _nfqws2_dry_run(nfqws2, _read_zapret_qnum(nfqws2_base / "config", default=200), timeout, hostlist_path=str(host_tmp), ipset_path=str(ipset4_tmp))
         temp_candidate_ok = bool(ok_tmp)
+        # Preview MUST match real apply target: `nfqws2_base`, not configured `install_dir`.
         would_write = [
-            str(install_dir / "ipset" / "zapret-ip.txt"),
-            str(install_dir / "ipset" / "zapret-ip6.txt"),
+            str(nfqws2_base / "ipset" / "zapret-ip.txt"),
+            str(nfqws2_base / "ipset" / "zapret-ip6.txt"),
         ] if (ipv4 or ipv6) else []
 
     # `nfqws2_mdig_apply_dry_apply` makes NO system change and needs NO root.

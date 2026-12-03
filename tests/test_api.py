@@ -403,6 +403,7 @@ class Nfqws2MdigApplyTests(unittest.TestCase):
         self.assertFalse(payload["apply_all"])
         self.assertEqual(payload["scope"], "zapret_only")
         self.assertEqual(payload["domains"], ["example.com"])  # kws2 excluded
+        self.assertEqual(payload["domains"], ["example.com"])  # kws2 excluded
         self.assertFalse(payload["system_dns_changed"])
         self.assertFalse(payload["nftables_changed"])
         self.assertTrue(payload["nfqws2_dry_run_applied"])
