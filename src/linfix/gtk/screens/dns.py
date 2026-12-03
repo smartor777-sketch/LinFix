@@ -336,6 +336,14 @@ class DnsScreen:
         self.nfqws2_mdig_backup_button.set_halign(Gtk.Align.START)
         common.pack(self.routing_box, self.nfqws2_mdig_backup_button)
 
+        # read-only readiness; ordered after dry-run + backup preview; NOT applying
+        self.nfqws2_mdig_readiness_button = common.button(
+            _("⏳ readiness nfqws2 + mdig"), lambda _: self.nfqws2_mdig_apply_readiness()
+        )
+        self.nfqws2_mdig_readiness_button.set_hexpand(False)
+        self.nfqws2_mdig_readiness_button.set_halign(Gtk.Align.START)
+        common.pack(self.routing_box, self.nfqws2_mdig_readiness_button)
+
         self.scope_label = common.label(
             _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
             wrap=True,
@@ -606,6 +614,43 @@ class DnsScreen:
         def on_error(exc: Exception) -> None:
             restore()
             common.error(self.app, _("nfqws2 + mdig backup preview error: {err}").format(err=exc))
+
+        run_in_thread(job, on_done=done, on_error=on_error)
+
+    def nfqws2_mdig_apply_readiness(self) -> None:
+        """GTK read-only readiness; `nfqws2_mdig_apply_readiness`; NOTHING applied."""
+
+        self.nfqws2_mdig_readiness_button.set_sensitive(False)
+        self.nfqws2_mdig_readiness_button.set_label(_("⏳ readiness…"))
+        self.status.set_text(_("⏳ nfqws2 + mdig readiness… (dry-run → backup preview)"))
+        common.toast(self.app, _("⏳ readiness…"))
+
+        cfg = self.app.cfg
+
+        def restore() -> None:
+            self.nfqws2_mdig_readiness_button.set_sensitive(True)
+            self.nfqws2_mdig_readiness_button.set_label(_("⏳ readiness nfqws2 + mdig"))
+
+        def job():
+            return api.nfqws2_mdig_apply_readiness(cfg, limit=5, timeout=5.0)
+
+        def done(result) -> None:
+            restore()
+            code, payload = result
+            formatted = _format_nfqws2_mdig_apply_readiness(payload)
+            full_text = formatted + "\n\n" + _dump_payload(payload)
+            self.status.set_text(formatted)
+            is_error = code != api.EXIT_OK or payload.get("ok") is False or payload.get("error")
+            common.scrollable_message(
+                self.app,
+                (str(payload.get("error")) + "\n\n" if payload.get("error") else "") + full_text,
+                title=_("nfqws2 + mdig readiness error") if is_error else _("nfqws2 + mdig readiness"),
+                message_type=Gtk.MessageType.ERROR if is_error else Gtk.MessageType.INFO,
+            )
+
+        def on_error(exc: Exception) -> None:
+            restore()
+            common.error(self.app, _("nfqws2 + mdig readiness error: {err}").format(err=exc))
 
         run_in_thread(job, on_done=done, on_error=on_error)
 
@@ -945,6 +990,22 @@ def _format_nfqws2_mdig_dry_run(payload: dict) -> str:
             active=intercept.get("script_active_in_custom_d"), example=intercept.get("script_example_available"), udp=intercept.get("udp_sport_53_rules")),
         _("UDP53: {d}").format(d=udp.get("dns_extraction")),
         _("nfqws2 DNS: {dns}").format(dns=payload.get("nfqws2_dns")),
+    ]
+    return "\n".join(str(line) for line in lines)
+
+
+def _format_nfqws2_mdig_apply_readiness(payload: dict) -> str:
+    blockers = payload.get("blockers") or []
+    warnings = payload.get("warnings") or []
+    apply = payload.get("nfqws2_mdig_apply") or {}
+    lines = [
+        _("nfqws2 + mdig readiness: ok={ok}").format(ok=payload.get("ok")),
+        _("READ-ONLY; nothing_applied=true; nfqws2_changed=false; no restart; no apply_all; scope=zapret_only"),
+        _("nfqws2={nfqws2}; mdig={mdig}; base={base}; qnum={qnum}").format(nfqws2=payload.get("nfqws2"), mdig=payload.get("mdig"), base=payload.get("nfqws2_base"), qnum=payload.get("qnum")),
+        _("service={s}; active={a}; root={r}; helper_required={h}").format(s=payload.get("service"), a=payload.get("service_active_before"), r=payload.get("root"), h=payload.get("helper_required")),
+        _("dry-run={d}; backup={b}").format(d=(payload.get("nfqws2_mdig_dry_run") or {}).get("ok"), b=(payload.get("backup_prep") or {}).get("ok")),
+        _("apply not_executed={n}; not_gtk_wired={g}; nfqws2_changed=true only after real `nfqws2_mdig_apply` success + rollback").format(n=apply.get("not_executed"), g=apply.get("not_gtk_wired")),
+        _("blockers={blockers}; warnings={warnings}").format(blockers=blockers or [], warnings=warnings or []),
     ]
     return "\n".join(str(line) for line in lines)
 
