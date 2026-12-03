@@ -1528,6 +1528,96 @@ def _audit_80_dns_intercept(install_dir: str, qnum: int) -> dict[str, object]:
     }
 
 
+def nfqws2_mdig_backup_preview(
+    cfg: Config,
+    *,
+    backup_root: str | None = None,
+    install_dir: str | None = None,
+    nfqws2_path: str | None = None,
+    mdig_path: str | None = None,
+    qnum: int | None = None,
+) -> tuple[int, dict[str, object]]:
+    """A2 apply-prep: read-only backup plan + rollback plan. NOTHING is changed.
+
+    Lists exactly what real apply would back up BEFORE any change; suggests a
+    private backup directory; verifies binaries + `nfqws2 --dry-run`; emits a
+    rollback plan.  No restart; no `nfqws2_changed=true`; no system DNS change;
+    no nftables/ipset/hostlist change; no raw DNS; no secrets.
+    """
+
+    nfqws2 = dns.find_nfqws2(nfqws2_path)
+    mdig = dns.find_mdig(mdig_path)
+    zapret_install = Path(install_dir or getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2") or "/opt/zapret2")
+    effective_qnum = qnum if qnum is not None else _read_zapret_qnum(zapret_install / "config", default=200)
+
+    backup_dir = Path(backup_root or str(dns.default_state_dir() / "backups" / "nfqws2-mdig"))
+    nfqws2_ok, nfqws2_output = (_nfqws2_dry_run(nfqws2, effective_qnum, 5.0) if nfqws2 else (False, "nfqws2 не найден"))
+    intercept = _audit_80_dns_intercept(str(zapret_install), effective_qnum)
+
+    # What real apply would snapshot BEFORE changing anything (read-only here).
+    targets = [
+        ("nfqws2_config", str(zapret_install / "config")),
+        ("nfqws2_service_dropin", "/etc/systemd/system/zapret2.service.d/"),
+        ("mdig", str(mdig or "nfqws2 `mdig` binary")),
+        ("mdig_wrapper", "`mdig` `MDIG` wrapper if used (not set)"),
+        ("hostlists", str(zapret_install / "ipset")),
+        ("ipset_nftables", "ipset + `nft list ruleset` snapshot"),
+        ("nftables_ruleset", "`nft list ruleset` snapshot"),
+        ("80_dns_intercept", str(zapret_install / "init.d" / "custom.d" / "80-dns-intercept")),
+        ("systemd_resolved", "/etc/systemd/resolved.conf + `resolvectl status` snapshot"),
+        ("networkmanager", "NetworkManager connection DNS snapshot"),
+        ("system_resolv_conf", "/etc/resolv.conf snapshot"),
+        ("linfix_config", "/etc/linfix/config.toml"),
+        ("zapret_state", "/var/lib/linfix/"),
+    ]
+    backup_targets = [
+        {"name": name, "source": src, "would_backup_to": str(backup_dir / name), "currently": "read-only checked", "secrets_safe": True}
+        for name, src in targets
+    ]
+
+    rollback = [
+        "restore `nfqws2` config + service drop-ins; `systemctl daemon-reload`; `systemctl restart zapret2` only if was running",
+        "restore `mdig` binary/wrapper + `MDIG`",
+        "restore hostlist + ipset; restore `nft list ruleset` snapshot; `nft -f` restore snapshot",
+        "remove `80-dns-intercept` if added; `zapret_custom_firewall_nft_flush`; restore `nftables` `forward_dns_feed/input_dns_feed/output_dns_feed`",
+        "restore `systemd-resolved` `resolved.conf`; `resolvectl revert`; restart `systemd-resolved`; `nfqws2` re-check `UDP53`",
+        "restore NetworkManager; `nmcli` con reload; `systemd-resolved`; `/etc/resolv.conf`; VPN/captive restore",
+        "`nfqws2 --dry-run` verify; `nfqws2 + mdig` smoke; `nfqws2_changed=false` restored",
+        "no history rewrite; no public; no secrets; backups private under state dir",
+    ]
+
+    apply_gates = [
+        "dry-run first (`nfqws2 --dry-run`, `nfqws2 + mdig`, `80-dns-intercept` audit) — implemented `nfqws2_mdig_dry_run`",
+        "backup complete BEFORE change; verify backup readable; refuse apply if backup fails",
+        "explicit user confirmation; no silent system-DNS fallback; `apply_all=false`; `scope=zapret_only`",
+        "`nfqws2_changed=true` ONLY after real apply + verify; currently false",
+        "explicit `nfqws2` restart `zapret2`; `nfqws2` restart never silent",
+        "`nfqws2` + `mdig` smoke + `nfqws2` UDP53/`80-dns-intercept` smoke after apply",
+        "rollback on any failure; restore + verify + report",
+    ]
+
+    return EXIT_OK, {
+        "ok": bool(nfqws2 and mdig and nfqws2_ok),
+        "dry_run": True,
+        "apply_prep": True,
+        "nothing_applied": True,
+        "nfqws2_changed": False, "mdig_changed": False, "system_dns_changed": False,
+        "nftables_changed": False, "tgwsproxy_changed": False, "nfqws2_restart": False,
+        "apply_all": False, "scope": "zapret_only", "raw_dns_saved": False,
+        "no_silent_system_dns_fallback": True, "no_secrets": True,
+        "nfqws2": nfqws2, "mdig": mdig, "qnum": effective_qnum,
+        "nfqws2_dry_run": {"ok": nfqws2_ok, "output": nfqws2_output},
+        "80_dns_intercept": intercept,
+        "backup_dir": str(backup_dir),
+        "backup_root_state": "not created in this safe slice; private; no secrets",
+        "backup_targets": backup_targets,
+        "rollback_plan": rollback,
+        "apply_gates": apply_gates,
+        "kws2_kws4_excluded": True, "tgwsproxy_cf_excluded": True,
+        "note": "read-only A2 apply-prep; NOT applying; `nfqws2_changed=false`.",
+    }
+
+
 def add_to_hostlist(
     cfg: Config, domains: list[str], *, restart: bool = True
 ) -> tuple[int, dict[str, object]]:

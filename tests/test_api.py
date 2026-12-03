@@ -340,6 +340,36 @@ class Nfqws2MdigDryRunTests(unittest.TestCase):
         self.assertFalse(payload2["nfqws2_changed"])
 
 
+class Nfqws2MdigBackupPreviewTests(unittest.TestCase):
+    def _cfg(self):
+        return SimpleNamespace(zapret=SimpleNamespace(install_dir="/opt/zapret2"))
+
+    def test_backup_preview_readonly_no_changes(self) -> None:
+        with patch.object(api.dns, "find_nfqws2", return_value="/opt/zapret2/nfq2/nfqws2"), \
+                patch.object(api.dns, "find_mdig", return_value="/opt/zapret2/mdig/mdig"), \
+                patch.object(api, "_nfqws2_dry_run", return_value=(True, "command line parameters verified")), \
+                patch.object(api, "_audit_80_dns_intercept", return_value={"nftables_changed": False, "nfqws2_changed": False, "script_active_in_custom_d": False, "udp_sport_53_rules": False}), \
+                patch.object(api, "_read_zapret_qnum", return_value=200):
+            code, payload = api.nfqws2_mdig_backup_preview(self._cfg())
+        self.assertEqual(code, api.EXIT_OK)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["dry_run"])
+        self.assertTrue(payload["nothing_applied"])
+        self.assertFalse(payload["nfqws2_changed"])
+        self.assertFalse(payload["nftables_changed"])
+        self.assertFalse(payload["nfqws2_restart"])
+        self.assertFalse(payload["apply_all"])
+        self.assertEqual(payload["scope"], "zapret_only")
+        self.assertTrue(payload["no_silent_system_dns_fallback"])
+        self.assertTrue(payload["no_secrets"])
+        self.assertTrue(payload["backup_targets"])
+        self.assertTrue(payload["rollback_plan"])
+        self.assertTrue(payload["apply_gates"])
+        names = {t["name"] for t in payload["backup_targets"]}
+        for needed in ("nfqws2_config", "mdig", "hostlists", "ipset_nftables", "nftables_ruleset", "80_dns_intercept", "systemd_resolved", "networkmanager", "system_resolv_conf", "linfix_config"):
+            self.assertIn(needed, names)
+
+
 if __name__ == "__main__":
     unittest.main()
 
