@@ -1707,6 +1707,45 @@ def nfqws2_mdig_apply_readiness(
     }
 
 
+def nfqws2_mdig_apply_helper(
+    cfg: Config,
+    *,
+    domains: list[str] | None = None,
+    limit: int = 5,
+    timeout: float = 5.0,
+    service: str = "zapret2",
+    explicit_confirm: bool = False,
+    restart: bool = False,
+    nfqws2_path: str | None = None,
+    mdig_path: str | None = None,
+) -> tuple[int, dict[str, object]]:
+    """Root/helper A2 apply wrapper.  NOTHING applied unless `explicit_confirm=true`.
+
+    Requires root/helper for real apply.  Enforces safe `nfqws2_mdig_apply_readiness`
+    gate; no arbitrary shell; `nfqws2_mdig_apply`.  `apply_all=false`, `scope=zapret_only`,
+    `nfqws2_changed=true` only after real `nfqws2_mdig_apply` success.  (In this slice
+    the wrapper performs NO privileged file changes itself; it only gates + calls
+    `nfqws2_mdig_apply`; real system apply requires root + explicit confirmation.)
+    """
+
+    # read-only readiness precheck BEFORE any apply attempt
+    rd_code, readiness = nfqws2_mdig_apply_readiness(
+        cfg, domains=domains, limit=limit, timeout=timeout, service=service, nfqws2_path=nfqws2_path, mdig_path=mdig_path
+    )
+
+    if not explicit_confirm:
+        return EXIT_ERROR, {"ok": False, "error": "explicit_confirm=true required; nothing applied", "nfqws2_changed": False, "apply_all": False, "scope": "zapret_only", "readiness": readiness, "readiness_code": rd_code}
+    if not readiness.get("ok"):
+        return EXIT_ERROR, {"ok": False, "error": "readiness failed; nothing applied", "nfqws2_changed": False, "apply_all": False, "scope": "zapret_only", "readiness": readiness, "readiness_code": rd_code}
+    if not util.is_root():
+        return EXIT_NO_RIGHTS, {"ok": False, "error": "root/helper required; nothing applied", "nfqws2_changed": False, "apply_all": False, "scope": "zapret_only", "root": False, "helper_required": True, "readiness": readiness}
+
+    return nfqws2_mdig_apply(
+        cfg, domains=domains, limit=limit, timeout=timeout, service=service,
+        restart=restart, explicit_confirm=explicit_confirm, nfqws2_path=nfqws2_path, mdig_path=mdig_path,
+    )
+
+
 def nfqws2_mdig_apply(
     cfg: Config,
     *,

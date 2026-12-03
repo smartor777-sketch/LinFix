@@ -441,6 +441,22 @@ class Nfqws2MdigApplyReadinessTests(unittest.TestCase):
         self.assertIn("explicit_confirm=true", payload["nfqws2_mdig_apply"]["requires"])
 
 
+class Nfqws2MdigApplyHelperTests(unittest.TestCase):
+    def _cfg(self):
+        return SimpleNamespace(zapret=SimpleNamespace(install_dir="/opt/zapret2"), dns=SimpleNamespace(mode="system", provider="cloudflare", custom_servers=(), scope="zapret_only", apply_all=False))
+
+    def test_helper_requires_explicit_and_readiness_and_root(self) -> None:
+        with patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": True})):
+            code, p = api.nfqws2_mdig_apply_helper(self._cfg(), explicit_confirm=False)
+        self.assertNotEqual(code, api.EXIT_OK); self.assertFalse(p["nfqws2_changed"])
+        with patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": False, "blockers": ["x"]})):
+            code, p = api.nfqws2_mdig_apply_helper(self._cfg(), explicit_confirm=True)
+        self.assertNotEqual(code, api.EXIT_OK); self.assertFalse(p["nfqws2_changed"]); self.assertIn("readiness", p)
+        with patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": True})), patch.object(api.util, "is_root", return_value=False):
+            code, p = api.nfqws2_mdig_apply_helper(self._cfg(), explicit_confirm=True)
+        self.assertEqual(code, api.EXIT_NO_RIGHTS); self.assertFalse(p["nfqws2_changed"]); self.assertTrue(p["helper_required"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
