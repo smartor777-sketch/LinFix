@@ -1212,6 +1212,42 @@ class DnsInfoTests(unittest.TestCase):
         app.window.destroy()
 
 
+    def test_gtk_safe_dry_run_nfqws2_mdig(self) -> None:
+        from linfix.gtk.app import NetFixApp
+        app = NetFixApp()
+        app.do_activate()
+        screen = app.window.screens["dns"]
+        payload = {
+            "ok": True, "dry_run": True, "nfqws2_changed": False, "mdig_changed": False,
+            "system_dns_changed": False, "tgwsproxy_changed": False, "apply_all": False,
+            "scope": "zapret_only", "nfqws2_restart": False, "raw_dns_saved": False,
+            "nfqws2": "/opt/zapret2/nfq2/nfqws2", "mdig": "/opt/zapret2/mdig/mdig", "qnum": 200,
+            "nfqws2_baseline_dry_run": {"ok": True}, "nfqws2_mdig_smoke": {"ok": True},
+            "mdig_system_smoke": {"ok": True, "ipv4": ["1.1.1.1"], "ipv6": []},
+            "mdig_custom_dry_run": {"attempted": False},
+            "80_dns_intercept": {"script_active_in_custom_d": False, "script_example_available": True, "udp_sport_53_rules": False, "nftables_changed": False},
+            "udp53": {"dns_extraction": "nfqws2 DNS extraction only UDP source port 53; not TCP53; not DoT/DoH; excluding DoH"},
+            "nfqws2_dns": "nfqws2 currently uses its own system DNS; `nfqws2` NOT changed",
+        }
+        sync = lambda job, on_done=None, on_error=None: on_done(job())
+        with patch.object(screen, "save", return_value=True), \
+                patch("linfix.api.nfqws2_mdig_dry_run", return_value=(0, payload)) as dry, \
+                patch("linfix.api.EXIT_OK", 0), \
+                patch("linfix.gtk.screens.dns.run_in_thread", sync), \
+                patch("linfix.gtk.screens.common.toast"), patch("linfix.gtk.screens.common.error") as err:
+            screen.nfqws2_mdig_dry_run()
+        err.assert_not_called()
+        dry.assert_called_once()
+        text = screen.status.get_text()
+        self.assertIn("nfqws2 + mdig", text)
+        self.assertIn("nfqws2_changed=false", text)
+        self.assertIn("80-dns-intercept", text)
+        self.assertIn("UDP", text)
+        self.assertIn("apply_all=false", text)
+        self.assertEqual(screen.nfqws2_mdig_button.get_label(), "⏳ Safe dry-run nfqws2 + mdig")
+        app.window.destroy()
+
+
 class MessageCopyTests(unittest.TestCase):
     def test_message_has_copy_button_and_copies_text(self) -> None:
         from linfix.gtk.screens import common

@@ -319,6 +319,15 @@ class DnsScreen:
         self.save_custom_button.set_size_request(-1, -1)  # compact; no full-width
         common.pack(self.routing_box, self.save_custom_button)
 
+        # A2 SAFE dry-run: `nfqws2 --dry-run` + `nfqws2 + mdig` smoke +
+        # `80-dns-intercept`/UDP53 audit.  NOTHING applied; no restart.
+        self.nfqws2_mdig_button = common.button(
+            _("⏳ Safe dry-run nfqws2 + mdig"), lambda _: self.nfqws2_mdig_dry_run()
+        )
+        self.nfqws2_mdig_button.set_hexpand(False)
+        self.nfqws2_mdig_button.set_halign(Gtk.Align.START)
+        common.pack(self.routing_box, self.nfqws2_mdig_button)
+
         self.scope_label = common.label(
             _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
             wrap=True,
@@ -554,6 +563,50 @@ class DnsScreen:
 
     def _show_provider_list_info(self, _button=None) -> None:
         self.provider_list_info_popover.popup()
+
+    def nfqws2_mdig_dry_run(self) -> None:
+        """GTK A2 SAFE dry-run `nfqws2 --dry-run` + `nfqws2 + mdig`; NOTHING applied."""
+
+        try:
+            if not self.save():
+                return
+        except Exception as exc:  # noqa: BLE001
+            common.error(self.app, _("Ошибка сохранения DNS перед dry-run: {err}").format(err=exc))
+            return
+
+        self.nfqws2_mdig_button.set_sensitive(False)
+        self.nfqws2_mdig_button.set_label(_("⏳ nfqws2 + mdig dry-run…"))
+        self.status.set_text(_("⏳ Safe dry-run nfqws2 + mdig…"))
+        common.toast(self.app, _("⏳ nfqws2 + mdig dry-run…"))
+
+        limit = int(self.max_combo.get_active_id() or "20")
+        cfg = self.app.cfg
+
+        def restore() -> None:
+            self.nfqws2_mdig_button.set_sensitive(True)
+            self.nfqws2_mdig_button.set_label(_("⏳ Safe dry-run nfqws2 + mdig"))
+
+        def job():
+            return api.nfqws2_mdig_dry_run(cfg, limit=limit, timeout=5.0)
+
+        def done(result) -> None:
+            restore()
+            code, payload = result
+            formatted = _format_nfqws2_mdig_dry_run(payload)
+            self.status.set_text(formatted)
+            if code != api.EXIT_OK or payload.get("ok") is False or payload.get("error"):
+                # error window with copyable text + full safe dry-run diagnostics
+                common.error(
+                    self.app,
+                    str(payload.get("error") or _("nfqws2 + mdig dry-run ok=false"))
+                    + "\n\n" + formatted + "\n\n" + _dump_payload(payload),
+                )
+
+        def on_error(exc: Exception) -> None:
+            restore()
+            common.error(self.app, _("nfqws2 + mdig dry-run error: {err}").format(err=exc))
+
+        run_in_thread(job, on_done=done, on_error=on_error)
 
     def save_custom_dns(self) -> None:
         """Validate + test + SAVE user custom DNS (not from provider list).
@@ -814,6 +867,38 @@ class DnsScreen:
 
 
         run_in_thread(job, on_done=done, on_error=failed)
+
+
+def _dump_payload(payload: dict) -> str:
+    import json
+    try:
+        return json.dumps(payload, ensure_ascii=False, indent=2, default=str)[:6000]
+    except Exception:  # noqa: BLE001
+        return repr(payload)[:6000]
+
+
+def _format_nfqws2_mdig_dry_run(payload: dict) -> str:
+    intercept = payload.get("80_dns_intercept") or {}
+    udp = payload.get("udp53") or {}
+    smoke = payload.get("nfqws2_mdig_smoke") or {}
+    mdig_system = payload.get("mdig_system_smoke") or {}
+    baseline = payload.get("nfqws2_baseline_dry_run") or {}
+    custom = payload.get("mdig_custom_dry_run") or {}
+    lines = [
+        _("nfqws2 + mdig safe dry-run: ok={ok}").format(ok=payload.get("ok")),
+        _("dry_run=true; nfqws2_changed=false; mdig_changed=false; system_dns_changed=false; tgwsproxy_changed=false; apply_all=false; scope=zapret_only; no silent system-DNS fallback"),
+        _("nfqws2={nfqws2}; mdig={mdig}; qnum={qnum}; nfqws2_restart=false; raw_dns_saved=false").format(
+            nfqws2=payload.get("nfqws2"), mdig=payload.get("mdig"), qnum=payload.get("qnum")),
+        _("nfqws2 --dry-run baseline ok={ok}").format(ok=baseline.get("ok")),
+        _("nfqws2 + mdig smoke ok={ok}").format(ok=smoke.get("ok")),
+        _("mdig system smoke ok={ok}; ipv4={v4}; ipv6={v6}").format(ok=mdig_system.get("ok"), v4=len(mdig_system.get("ipv4") or []), v6=len(mdig_system.get("ipv6") or [])),
+        _("mdig_custom_dry_run attempted={attempted}; ok={ok}").format(attempted=custom.get("attempted"), ok=custom.get("ok")),
+        _("80-dns-intercept active={active}; example={example}; udp_sport_53={udp}; nftables_changed=false").format(
+            active=intercept.get("script_active_in_custom_d"), example=intercept.get("script_example_available"), udp=intercept.get("udp_sport_53_rules")),
+        _("UDP53: {d}").format(d=udp.get("dns_extraction")),
+        _("nfqws2 DNS: {dns}").format(dns=payload.get("nfqws2_dns")),
+    ]
+    return "\n".join(str(line) for line in lines)
 
 
 def _markdown_to_pango(text: str) -> str:
