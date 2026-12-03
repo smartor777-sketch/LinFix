@@ -457,6 +457,24 @@ class Nfqws2MdigApplyHelperTests(unittest.TestCase):
         self.assertEqual(code, api.EXIT_NO_RIGHTS); self.assertFalse(p["nfqws2_changed"]); self.assertTrue(p["helper_required"])
 
 
+class Nfqws2MdigApplyDryApplyTests(unittest.TestCase):
+    def _cfg(self):
+        return SimpleNamespace(zapret=SimpleNamespace(install_dir="/opt/zapret2"), dns=SimpleNamespace(mode="system", provider="cloudflare", custom_servers=(), scope="zapret_only", apply_all=False))
+
+    def test_dry_apply_no_changes(self) -> None:
+        import subprocess as sp
+        with patch.object(api.dns, "find_nfqws2", return_value="/opt/zapret2/nfq2/nfqws2"), \
+                patch.object(api.dns, "find_mdig", return_value="/opt/zapret2/mdig/mdig"), \
+                patch.object(api, "nfqws2_mdig_apply_readiness", return_value=(0, {"ok": True})), \
+                patch.object(api, "nfqws2_mdig_dry_run", return_value=(0, {"ok": True})), \
+                patch.object(api, "nfqws2_mdig_backup_preview", return_value=(0, {"ok": True, "nothing_applied": True})), \
+                patch.object(api, "_nfqws2_dry_run", return_value=(True, "ok")), \
+                patch.object(api, "_read_zapret_qnum", return_value=200), \
+                patch.object(api.util, "run", return_value=sp.CompletedProcess(args=[], returncode=0, stdout="93.184.216.34\n", stderr="")):
+            code, payload = api.nfqws2_mdig_apply_dry_apply(self._cfg(), domains=["example.com", "kws2.x"], limit=5)
+        self.assertEqual(code, api.EXIT_OK); self.assertTrue(payload["ok"]); self.assertTrue(payload["nothing_applied"]); self.assertFalse(payload["nfqws2_changed"]); self.assertFalse(payload["nfqws2_restart"]); self.assertFalse(payload["nftables_changed"]); self.assertFalse(payload["would_restart"]); self.assertFalse(payload["would_change_nftables"]); self.assertFalse(payload["would_enable_80_dns_intercept"]); self.assertTrue(payload["temp_candidate_ok"]); self.assertEqual(payload["domains"], ["example.com"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

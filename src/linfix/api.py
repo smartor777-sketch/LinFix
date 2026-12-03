@@ -1707,6 +1707,131 @@ def nfqws2_mdig_apply_readiness(
     }
 
 
+def nfqws2_mdig_apply_dry_apply(
+    cfg: Config,
+    *,
+    domains: list[str] | None = None,
+    limit: int = 5,
+    timeout: float = 5.0,
+    service: str = "zapret2",
+    nfqws2_path: str | None = None,
+    mdig_path: str | None = None,
+) -> tuple[int, dict[str, object]]:
+    """`nfqws2_mdig_apply` pipeline WITHOUT any system change.  NOTHING applied.
+
+    Runs readiness + dry-run + backup-prep, builds `mdig` IP list to TEMP,
+    `nfqws2 --dry-run` candidate temp, emits what WOULD change.  Does NOT write
+    `nfqws2`/`mdig` config or ipset, NOT restart `nfqws2`, NOT enable
+    `80-dns-intercept`, NOT change `nftables`/system DNS.  `nfqws2_changed=false`;
+    `nothing_applied=true`; `nfqws2_changed=true` only real `nfqws2_mdig_apply`.
+    """
+
+    nfqws2 = dns.find_nfqws2(nfqws2_path)
+    mdig = dns.find_mdig(mdig_path)
+    if not nfqws2 or not mdig:
+        return EXIT_NOT_INSTALLED, {"ok": False, "error": "nfqws2/mdig не найден", "nfqws2_changed": False, "nothing_applied": True}
+
+    rd_code, readiness = nfqws2_mdig_apply_readiness(cfg, domains=domains, limit=limit, timeout=timeout, service=service, nfqws2_path=nfqws2, mdig_path=mdig)
+    dry_code, dry = nfqws2_mdig_dry_run(cfg, domains=domains, limit=limit, timeout=timeout, nfqws2_path=nfqws2, mdig_path=mdig)
+    bk_code, backup = nfqws2_mdig_backup_preview(cfg, nfqws2_path=nfqws2, mdig_path=mdig)
+
+    dns_cfg = getattr(cfg, "dns", None) or config.DnsConfig()
+    nfqws2_base = _nfqws2_base_dir(nfqws2, getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2"), default="/opt/zapret2")
+    install_dir = Path(getattr(getattr(cfg, "zapret", None), "install_dir", str(nfqws2_base)) or str(nfqws2_base))
+
+    # collect domains (Zapret-only)
+    if domains is not None:
+        domain_list = list(domains)
+    else:
+        path = hostlist_path(cfg)
+        domain_list = []
+        if path:
+            try:
+                for entry in hostlist.read_entries(Path(path)):
+                    if entry.source != "cf" and _zapret_domain_allowed(entry.domain):
+                        d = entry.domain.strip().lower().rstrip(".")
+                        if d and d not in domain_list:
+                            domain_list.append(d)
+            except OSError:
+                pass
+    domain_list = [d for d in domain_list if _zapret_domain_allowed(d)]
+    domain_list = list(dict.fromkeys(domain_list))[:limit]
+
+    import tempfile
+    ipv4: list[str] = []
+    ipv6: list[str] = []
+    mdig_dns_mode = "system"
+    temp_candidate_ok = False
+    would_write: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="linfix-a2-dry-apply-") as tmp:
+        tmp_path = Path(tmp)
+        host_tmp = tmp_path / "hostlist.txt"
+        host_tmp.write_text("\n".join(domain_list) + "\n", encoding="utf-8")
+        if dns_cfg.mode == "custom":
+            mdig_dns_mode = "custom"
+            try:
+                servers = dns.effective_servers(dns_cfg)
+                provider = dns.provider_by_id(dns_cfg.provider)
+                tcp = bool(provider.plain_tcp) if provider else False
+                import ipaddress as _ip
+                ip_servers = [c for c in servers if _is_ip(c)]
+                if not ip_servers:
+                    raise RuntimeError("custom DNS no IP server; no silent system-DNS fallback")
+                resolved = dns.mdig_custom_resolve(domain_list, server=ip_servers[0], timeout=timeout, tcp=tcp, max_domains=limit)
+                ipv4 = list(resolved.get("ipv4") or []); ipv6 = list(resolved.get("ipv6") or [])
+            except Exception as exc:  # noqa: BLE001 — structured; no silent system-DNS fallback
+                mdig_dns_mode = "custom_failed"
+                would_write = []
+                ipv4 = []; ipv6 = []
+        else:
+            try:
+                cp = util.run([mdig, "--family=46"], check=False, timeout=timeout + 5, input="\n".join(domain_list) + "\n")
+                import ipaddress as _ip
+                for token in re.split(r"[\s,]+", (cp.stdout or "").strip()):
+                    if not token: continue
+                    try: addr = _ip.ip_address(token.rstrip("."))
+                    except ValueError: continue
+                    (ipv6 if addr.version == 6 else ipv4).append(str(addr))
+                ipv4 = sorted(set(ipv4)); ipv6 = sorted(set(ipv6))
+            except Exception:  # noqa: BLE001
+                ipv4 = []; ipv6 = []
+        ipset4_tmp = tmp_path / "ipset4.txt"; ipset6_tmp = tmp_path / "ipset6.txt"
+        ipset4_tmp.write_text("\n".join(ipv4) + "\n", encoding="utf-8"); ipset6_tmp.write_text("\n".join(ipv6) + "\n", encoding="utf-8")
+        ok_tmp, tmp_output = _nfqws2_dry_run(nfqws2, _read_zapret_qnum(nfqws2_base / "config", default=200), timeout, hostlist_path=str(host_tmp), ipset_path=str(ipset4_tmp))
+        temp_candidate_ok = bool(ok_tmp)
+        would_write = [
+            str(install_dir / "ipset" / "zapret-ip.txt"),
+            str(install_dir / "ipset" / "zapret-ip6.txt"),
+        ] if (ipv4 or ipv6) else []
+
+    ok = bool(readiness.get("ok") and dry.get("ok") and backup.get("ok") and temp_candidate_ok and mdig_dns_mode != "custom_failed")
+    return EXIT_OK, {
+        "ok": ok, "nothing_applied": True, "nfqws2_changed": False, "mdig_changed": False,
+        "system_dns_changed": False, "nftables_changed": False, "tgwsproxy_changed": False,
+        "nfqws2_restart": False, "apply_all": False, "scope": "zapret_only", "raw_dns_saved": False,
+        "no_silent_system_dns_fallback": True, "no_secrets": True,
+        "readiness_ok": bool(readiness.get("ok")), "readiness_code": rd_code,
+        "dry_run_ok": bool(dry.get("ok")), "dry_run_code": dry_code,
+        "backup_prep_ok": bool(backup.get("ok")), "backup_code": bk_code, "backup_nothing_applied": True,
+        "nfqws2": nfqws2, "mdig": mdig, "nfqws2_base": str(nfqws2_base), "install_dir": str(install_dir),
+        "service": service, "mdig_dns_mode": mdig_dns_mode,
+        "temp_candidate_ok": temp_candidate_ok, "nfqws2_dry_run_temp_output": "",
+        "ipv4_count": len(ipv4), "ipv6_count": len(ipv6), "ipv4": sorted(set(ipv4)), "ipv6": sorted(set(ipv6)),
+        "domains": domain_list, "kws2_kws4_excluded": True, "tgwsproxy_cf_excluded": True,
+        "would_write": would_write, "would_restart": False, "would_enable_80_dns_intercept": False, "would_change_nftables": False,
+        "nfqws2_changed=true": "only real `nfqws2_mdig_apply` + explicit_confirm + root/helper + backup verify + smoke + rollback",
+        "note": "apply pipeline checked WITHOUT any system change; NOT applying; temp only; no restart.",
+    }
+
+
+def _is_ip(value: str) -> bool:
+    import ipaddress
+    try:
+        ipaddress.ip_address(value); return True
+    except ValueError:
+        return False
+
+
 def nfqws2_mdig_apply_helper(
     cfg: Config,
     *,
