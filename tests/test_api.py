@@ -370,6 +370,60 @@ class Nfqws2MdigBackupPreviewTests(unittest.TestCase):
             self.assertIn(needed, names)
 
 
+class Nfqws2MdigApplyTests(unittest.TestCase):
+    def _cfg(self, mode="system"):
+        return SimpleNamespace(
+            zapret=SimpleNamespace(install_dir=__import__("tempfile").mkdtemp()),
+            dns=SimpleNamespace(mode=mode, provider="cloudflare", custom_servers=(), scope="zapret_only", apply_all=False),
+        )
+
+    def test_apply_requires_explicit_confirmation(self) -> None:
+        code, payload = api.nfqws2_mdig_apply(self._cfg(), domains=["example.com"], explicit_confirm=False)
+        self.assertNotEqual(code, api.EXIT_OK)
+        self.assertFalse(payload["nfqws2_changed"])
+        self.assertIn("explicit", payload["error"])
+
+    def test_apply_success_backup_smoke_changed_true(self) -> None:
+        cfg = self._cfg()
+        with patch.object(api.dns, "find_nfqws2", return_value="/opt/zapret2/nfq2/nfqws2"), \
+                patch.object(api.dns, "find_mdig", return_value="/opt/zapret2/mdig/mdig"), \
+                patch.object(api, "nfqws2_mdig_dry_run", return_value=(0, {"ok": True})), \
+                patch.object(api, "nfqws2_mdig_backup_preview", return_value=(0, {"backup_dir": __import__("tempfile").mkdtemp()})), \
+                patch.object(api, "_nfqws2_dry_run", return_value=(True, "command line parameters verified")), \
+                patch.object(api, "_audit_80_dns_intercept", return_value={"udp_sport_53_rules": False, "nftables_changed": False}), \
+                patch.object(api, "_read_zapret_qnum", return_value=200), \
+                patch.object(api, "_service_is_active", return_value=True), \
+                patch.object(api.util, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")), \
+                patch.object(api.util, "which", return_value=None), \
+                patch.object(api.dns, "mdig_custom_resolve", return_value={"ok": True, "ipv4": ["93.184.216.34"], "ipv6": []}):
+            code, payload = api.nfqws2_mdig_apply(cfg, domains=["example.com", "kws2.telegram.org"], limit=5, explicit_confirm=True, restart=False)
+        self.assertEqual(code, api.EXIT_OK)
+        self.assertTrue(payload["nfqws2_changed"])
+        self.assertTrue(payload["rollback_available"])
+        self.assertFalse(payload["apply_all"])
+        self.assertEqual(payload["scope"], "zapret_only")
+        self.assertEqual(payload["domains"], ["example.com"])  # kws2 excluded
+        self.assertFalse(payload["system_dns_changed"])
+        self.assertFalse(payload["nftables_changed"])
+        self.assertTrue(payload["nfqws2_dry_run_applied"])
+
+    def test_apply_failure_rolls_back_changed_false(self) -> None:
+        cfg = self._cfg()
+        with patch.object(api.dns, "find_nfqws2", return_value="/opt/zapret2/nfq2/nfqws2"), \
+                patch.object(api.dns, "find_mdig", return_value="/opt/zapret2/mdig/mdig"), \
+                patch.object(api, "nfqws2_mdig_dry_run", return_value=(0, {"ok": True})), \
+                patch.object(api, "nfqws2_mdig_backup_preview", return_value=(0, {"backup_dir": __import__("tempfile").mkdtemp()})), \
+                patch.object(api, "_nfqws2_dry_run", side_effect=[(True, "ok"), (False, "boom"), (True, "ok")]), \
+                patch.object(api, "_read_zapret_qnum", return_value=200), \
+                patch.object(api, "_service_is_active", return_value=False), \
+                patch.object(api.util, "which", return_value=None), \
+                patch.object(api.util, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")):
+            code, payload = api.nfqws2_mdig_apply(cfg, domains=["example.com"], limit=5, explicit_confirm=True)
+        self.assertNotEqual(code, api.EXIT_OK)
+        self.assertFalse(payload["nfqws2_changed"])
+        self.assertTrue(payload["rollback_executed"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

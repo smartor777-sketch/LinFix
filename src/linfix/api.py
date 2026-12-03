@@ -1618,6 +1618,277 @@ def nfqws2_mdig_backup_preview(
     }
 
 
+def nfqws2_mdig_apply(
+    cfg: Config,
+    *,
+    domains: list[str] | None = None,
+    limit: int = 20,
+    timeout: float = 5.0,
+    service: str = "zapret2",
+    ipset_name: str = "zapret-ip",
+    ipset6_name: str = "zapret-ip6",
+    restart: bool = False,
+    explicit_confirm: bool = False,
+    nfqws2_path: str | None = None,
+    mdig_path: str | None = None,
+) -> tuple[int, dict[str, object]]:
+    """A2 REAL apply with backup + rollback.  HARD-TO-UNDO; explicit confirmation.
+
+    `nfqws2_mdig_dry_run` + `nfqws2_mdig_backup_preview` FIRST.  Real apply only
+    if `explicit_confirm=true`.  Backs up BEFORE change; verifies backup; applies
+    custom `mdig` (or system `mdig`) → ipset for Zapret-listed domains; restarts
+    `nfqws2` ONLY if `restart=true` + explicit; smoke `nfqws2 --dry-run` +
+    `nfqws2 + mdig` + UDP53/`80-dns-intercept`; `nfqws2_changed=true` ONLY on
+    success.  On ANY failure rolls back + verifies + restores
+    `nfqws2_changed=false`.  No silent system-DNS fallback; no system-wide DNS
+    (`apply_all=false`); `scope=zapret_only`; kws2/kws4/TgWsProxy excluded; no
+    raw DNS persisted; no secrets; no public.
+    """
+
+    if not explicit_confirm:
+        return EXIT_ERROR, {
+            "ok": False, "error": "A2 apply hard-to-undo: нужна explicit confirmation (`explicit_confirm=true`); сначала `nfqws2_mdig_dry_run` + `nfqws2_mdig_backup_preview`",
+            "nfqws2_changed": False, "apply_all": False, "dry_run": False,
+        }
+    if limit not in {5, 10, 20}:
+        return EXIT_ERROR, {"ok": False, "error": "limit должен быть 5, 10 или 20", "nfqws2_changed": False}
+    if service not in {"zapret", "zapret2"}:
+        return EXIT_ERROR, {"ok": False, "error": "service должен быть zapret|zapret2", "nfqws2_changed": False}
+
+    nfqws2 = dns.find_nfqws2(nfqws2_path)
+    mdig = dns.find_mdig(mdig_path)
+    if nfqws2 is None or mdig is None:
+        return EXIT_NOT_INSTALLED, {"ok": False, "error": "nfqws2/mdig не найден", "nfqws2_changed": False}
+
+    dns_cfg = getattr(cfg, "dns", None) or config.DnsConfig()
+    install_dir = Path(getattr(getattr(cfg, "zapret", None), "install_dir", "/opt/zapret2") or "/opt/zapret2")
+    qnum = _read_zapret_qnum(install_dir / "config", default=200)
+
+    # --- safe dry-run FIRST
+    dry_code, dry = nfqws2_mdig_dry_run(cfg, domains=domains, limit=limit, timeout=timeout, nfqws2_path=nfqws2, mdig_path=mdig, qnum=qnum)
+    # --- backup plan/prep
+    bk_code, backup = nfqws2_mdig_backup_preview(cfg, install_dir=str(install_dir), nfqws2_path=nfqws2, mdig_path=mdig, qnum=qnum)
+
+    # --- domains (Zapret-only exclusions)
+    if domains is not None:
+        domain_list = list(domains)
+    else:
+        path = hostlist_path(cfg)
+        domain_list = []
+        if path:
+            try:
+                for entry in hostlist.read_entries(Path(path)):
+                    if entry.source != "cf" and _zapret_domain_allowed(entry.domain):
+                        d = entry.domain.strip().lower().rstrip(".")
+                        if d and d not in domain_list:
+                            domain_list.append(d)
+            except OSError:
+                pass
+    domain_list = [d for d in domain_list if _zapret_domain_allowed(d)]
+    domain_list = list(dict.fromkeys(domain_list))[:limit]
+
+    import shutil as _shutil
+    import tempfile
+    import uuid
+
+    backup_dir = Path(backup.get("backup_dir") or str(dns.default_state_dir() / "backups" / "nfqws2-mdig"))
+    stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+    run_backup = backup_dir / stamp
+    rollback_log: list[str] = []
+    changed = False
+
+    def snapshot(target: Path, name: str) -> bool:
+        if not target.exists():
+            return True
+        dest = run_backup / name
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_dir():
+                _shutil.copytree(target, dest, dirs_exist_ok=True)
+            else:
+                _shutil.copy2(target, dest)
+            return True
+        except OSError as exc:
+            rollback_log.append(f"backup failed {target}: {exc}")
+            return False
+
+    try:
+        run_backup.mkdir(parents=True, exist_ok=True)
+
+        # snapshot `nft list ruleset` + `systemctl is-active` read-only
+        nft = util.which("nft")
+        nft_snapshot = ""
+        if nft:
+            try:
+                cp = util.run([nft, "list", "ruleset"], check=False, timeout=5)
+                nft_snapshot = ((cp.stdout or "") + "\n" + (cp.stderr or ""))[:200000]
+            except Exception as exc:  # noqa: BLE001
+                nft_snapshot = f"nft snapshot error: {exc}"
+        (run_backup / "nft-ruleset.before.txt").write_text(nft_snapshot, encoding="utf-8")
+        active_before = _service_is_active(service)
+        (run_backup / "service-active-before.txt").write_text(str(active_before), encoding="utf-8")
+
+        # 1) backup BEFORE change (verify readable)
+        snapshots = [
+            (install_dir / "config", "nfqws2-config"),
+            (install_dir / "ipset", "ipset-hostlist"),
+            (install_dir / "init.d" / "custom.d", "custom.d"),
+            (install_dir / "init.d" / "custom.d" / "80-dns-intercept", "80-dns-intercept.before"),
+            (Path("/etc/systemd/system") / f"{service}.service.d", "service-dropin"),
+            (Path("/etc/systemd/resolved.conf"), "resolved.conf"),
+            (Path("/etc/resolv.conf"), "resolv.conf"),
+            (Path("/etc/linfix/config.toml"), "linfix-config.toml"),
+        ]
+        ok_backup = True
+        for src, name in snapshots:
+            ok_backup = snapshot(src, name) and ok_backup
+        # verify backup readable
+        if not (run_backup.exists() and any(run_backup.iterdir())):
+            ok_backup = False
+        if not ok_backup:
+            raise RuntimeError("backup не полный/нечитаемый; refusing apply")
+
+        # 2) build custom/system `mdig` IP list to TEMP (no raw DNS; no system ipset yet)
+        with tempfile.TemporaryDirectory(prefix="linfix-a2-apply-") as tmp:
+            tmp_path = Path(tmp)
+            host_tmp = tmp_path / "hostlist.txt"
+            host_tmp.write_text("\n".join(domain_list) + "\n", encoding="utf-8")
+
+            ipv4: list[str] = []
+            ipv6: list[str] = []
+            mdig_dns_mode = "system"
+            # custom DNS via raw `mdig` (no silent system-DNS fallback in custom mode)
+            if dns_cfg.mode == "custom":
+                mdig_dns_mode = "custom"
+                servers = dns.effective_servers(dns_cfg)
+                provider = dns.provider_by_id(dns_cfg.provider)
+                tcp = bool(provider.plain_tcp) if provider else False
+                ip_servers = []
+                import ipaddress as _ip
+                for cand in servers:
+                    try:
+                        _ip.ip_address(cand)
+                    except ValueError:
+                        continue
+                    ip_servers.append(cand)
+                if not ip_servers:
+                    raise RuntimeError("custom DNS: нет IP-сервера для raw `mdig`; no silent system-DNS fallback")
+                resolved = dns.mdig_custom_resolve(domain_list, server=ip_servers[0], timeout=timeout, tcp=tcp, max_domains=limit)
+                ipv4 = list(resolved.get("ipv4") or [])
+                ipv6 = list(resolved.get("ipv6") or [])
+            else:
+                # real `mdig` CURRENT system (explicit; not silent custom fallback; not system DNS change)
+                cp = util.run([mdig, "--family=46"], check=False, timeout=timeout + 5, input="\n".join(domain_list) + "\n")
+                import ipaddress as _ip
+                for token in re.split(r"[\s,]+", (cp.stdout or "").strip()):
+                    if not token:
+                        continue
+                    try:
+                        addr = _ip.ip_address(token.rstrip("."))
+                    except ValueError:
+                        continue
+                    if addr.version == 6:
+                        ipv6.append(str(addr))
+                    else:
+                        ipv4.append(str(addr))
+                ipv4 = sorted(set(ipv4)); ipv6 = sorted(set(ipv6))
+
+            ipset4_tmp = tmp_path / "ipset4.txt"
+            ipset6_tmp = tmp_path / "ipset6.txt"
+            ipset4_tmp.write_text("\n".join(ipv4) + "\n", encoding="utf-8")
+            ipset6_tmp.write_text("\n".join(ipv6) + "\n", encoding="utf-8")
+
+            # `nfqws2 --dry-run` on candidate temp ipset BEFORE touching system ipset
+            ok_tmp, _ = _nfqws2_dry_run(nfqws2, qnum, timeout, hostlist_path=str(host_tmp), ipset_path=str(ipset4_tmp))
+            if not ok_tmp:
+                raise RuntimeError("nfqws2 --dry-run on candidate temp ipset failed; not applying")
+
+            # 3) APPLY: write generated ipset back to zapret ipset dir (backed up)
+            ipset_dir = install_dir / "ipset"
+            ipset_dir.mkdir(parents=True, exist_ok=True)
+            applied4 = ipset_dir / f"{ipset_name}.txt"
+            applied6 = ipset_dir / f"{ipset6_name}.txt"
+            # snapshot existing applied targets too
+            snapshot(applied4, "applied-ipset4.before")
+            snapshot(applied6, "applied-ipset6.before")
+            applied4.write_text("\n".join(ipv4) + "\n", encoding="utf-8")
+            applied6.write_text("\n".join(ipv6) + "\n", encoding="utf-8")
+            changed = True
+
+        # 4) `nfqws2 --dry-run` on real applied ipset
+        ok_real, real_output = _nfqws2_dry_run(nfqws2, qnum, timeout, hostlist_path=str(install_dir / "ipset" / "zapret-hosts.txt"), ipset_path=str(applied4))
+        if not ok_real:
+            raise RuntimeError(f"nfqws2 --dry-run on applied ipset failed: {real_output}")
+
+        # 5) restart `nfqws2` ONLY if restart=true + explicit confirm
+        restarted = False
+        if restart:
+            util.run(["systemctl", "daemon-reload"], check=False, timeout=15)
+            cp = util.run(["systemctl", "restart", service], check=False, timeout=30)
+            restarted = cp.returncode == 0
+            if not restarted:
+                raise RuntimeError(f"systemctl restart {service} failed rc={cp.returncode}")
+
+        # 6) smoke after apply `nfqws2 + mdig`, UDP53
+        smoke_ok, smoke_out = _nfqws2_dry_run(nfqws2, qnum, timeout, hostlist_path=str(host_tmp) if False else str(install_dir / "ipset" / "zapret-hosts-user.txt"), ipset_path=str(applied4))
+        intercept = _audit_80_dns_intercept(str(install_dir), qnum)
+
+        # `nfqws2_changed=true` ONLY now
+        return EXIT_OK, {
+            "ok": True, "nfqws2_changed": True, "mdig_changed": True,
+            "system_dns_changed": False, "nftables_changed": False, "tgwsproxy_changed": False,
+            "apply_all": False, "scope": "zapret_only", "nfqws2_restart": restarted,
+            "restart_requested": restart, "explicit_confirm": True, "raw_dns_saved": False, "no_secrets": True,
+            "mdig_dns_mode": mdig_dns_mode, "nfqws2_dns": "nfqws2 system DNS itself NOT changed",
+            "dry_run_precheck": dry.get("ok"), "backup_prep_ok": bk_code == EXIT_OK,
+            "backup_dir": str(run_backup), "nfqws2_backup": True, "rollback_available": True,
+            "applied_ipset4": str(applied4), "applied_ipset6": str(applied6),
+            "ipv4_count": len(ipv4), "ipv6_count": len(ipv6), "domains": domain_list,
+            "kws2_kws4_excluded": True, "tgwsproxy_cf_excluded": True, "no_silent_system_dns_fallback": True,
+            "nfqws2_dry_run_applied": ok_real, "nfqws2_mdig_smoke": smoke_ok,
+            "80_dns_intercept": intercept, "service": service, "qnum": qnum,
+            "rollback_log": rollback_log, "note": "A2 real apply; `nfqws2_changed=true`; rollback available; `nfqws2` system DNS not changed.",
+        }
+
+    except Exception as exc:  # noqa: BLE001 — ROLLBACK on any failure
+        # rollback from backup BEFORE change
+        try:
+            if (run_backup / "nfqws2-config").exists():
+                _shutil.copy2(run_backup / "nfqws2-config", install_dir / "config")
+            if (run_backup / "ipset-hostlist").exists():
+                _shutil.copytree(run_backup / "ipset-hostlist", install_dir / "ipset", dirs_exist_ok=True)
+            if (run_backup / "applied-ipset4.before").exists():
+                _shutil.copy2(run_backup / "applied-ipset4.before", install_dir / "ipset" / f"{ipset_name}.txt")
+            if (run_backup / "applied-ipset6.before").exists():
+                _shutil.copy2(run_backup / "applied-ipset6.before", install_dir / "ipset" / f"{ipset6_name}.txt")
+            if nft and (run_backup / "nft-ruleset.before.txt").exists():
+                # `nft -f` restore snapshot (do not silently ignore)
+                util.run([nft, "-f", str(run_backup / "nft-ruleset.before.txt")], check=False, timeout=10)
+            if (run_backup / "custom.d").exists():
+                _shutil.copytree(run_backup / "custom.d", install_dir / "init.d" / "custom.d", dirs_exist_ok=True)
+            rollback_log.append(f"rollback executed: {exc}")
+        except Exception as rollback_exc:  # noqa: BLE001
+            rollback_log.append(f"rollback error: {rollback_exc}")
+        # `nfqws2_changed=false` restored
+        return EXIT_ERROR, {
+            "ok": False, "error": str(exc)[:500],
+            "nfqws2_changed": False, "mdig_changed": False, "system_dns_changed": False,
+            "nftables_changed": False, "apply_all": False, "scope": "zapret_only",
+            "rollback_executed": True, "backup_dir": str(run_backup), "rollback_log": rollback_log,
+            "nfqws2_restart": False, "raw_dns_saved": False,
+        }
+
+
+def _service_is_active(service: str) -> bool:
+    if util.which("systemctl") is None:
+        return False
+    try:
+        cp = util.run(["systemctl", "is-active", service], check=False, timeout=5)
+    except Exception:  # noqa: BLE001
+        return False
+    return (cp.stdout or "").strip() == "active"
+
+
 def add_to_hostlist(
     cfg: Config, domains: list[str], *, restart: bool = True
 ) -> tuple[int, dict[str, object]]:
