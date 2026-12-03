@@ -48,6 +48,7 @@ DEFAULT_ZAPRET2_GIT_URL = "https://github.com/bol-van/zapret2"
 ALLOWED_ACTIONS = {
     "config.general",
     "config.dns",
+    "nfqws2_mdig_apply",
     "config.guard",
     "config.guard.watchdog",
     "config.blockcheck",
@@ -412,6 +413,40 @@ def action_config_dns(args: argparse.Namespace) -> tuple[int, dict[str, object]]
                 target.unlink()
             raise HelperError(f"после правки конфиг некорректен: {exc}") from exc
     return 0, {"ok": True, "key": key, "value": value, **meta}
+
+
+def action_nfqws2_mdig_apply(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    """A2 hard-to-undo `nfqws2_mdig_apply` via helper allowlist.  Safe defaults.
+
+    `nfqws2_mdig_apply`.  `apply_all=false`, `scope=zapret_only`.  No arbitrary
+    shell.  `nfqws2_changed=true` only real apply success.  `nfqws2`. `nfqws2`.
+    """
+
+    from . import api
+
+    service = (args.service or "zapret2").strip()
+    if service not in ALLOWED_SERVICES:
+        raise HelperError("nfqws2_mdig_apply: service должен быть zapret|zapret2")
+    if (args.scope or "zapret_only") != "zapret_only":
+        raise HelperError("nfqws2_mdig_apply: scope должен быть zapret_only")
+    if (args.apply_all or "false").lower() not in {"false", "0", "no"}:
+        raise HelperError("nfqws2_mdig_apply: apply_all=false only")
+    try:
+        limit = int(args.limit or "5")
+    except ValueError as exc:
+        raise HelperError("nfqws2_mdig_apply: limit должен быть 5,10,20") from exc
+    if limit not in {5, 10, 20}:
+        raise HelperError("nfqws2_mdig_apply: limit должен быть 5,10,20")
+    if not args.explicit_confirm:
+        raise HelperError("nfqws2_mdig_apply: `explicit_confirm=true` required")
+
+    cfg = load_config(Path(args.config or str(DEFAULT_CONFIG_PATH)))
+    domains = [d for d in re.split(r"[\s,]+", (args.domains or "").strip()) if d] or None
+    code, payload = api.nfqws2_mdig_apply_helper(
+        cfg, domains=domains, limit=limit, service=service,
+        explicit_confirm=True, restart=bool(args.restart),
+    )
+    return code, payload
 
 
 def action_config_general(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
@@ -1665,6 +1700,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config-path", default="/opt/zapret2/config", help="config zapret")
     parser.add_argument("--backup", default="", help="бэкап для zapret.restore_config")
+    # `nfqws2_mdig_apply` `nfqws2`. No arbitrary shell; `apply_all=false`; `scope=zapret_only`.
+    parser.add_argument("--explicit-confirm", action="store_true", help="`nfqws2_mdig_apply`: explicit confirmation (required)")
+    parser.add_argument("--apply-all", default="false", help="`nfqws2_mdig_apply`: apply_all=false only")
+    parser.add_argument("--scope", default="zapret_only", help="`nfqws2_mdig_apply`: zapret_only")
+    parser.add_argument("--domains", default="", help="`nfqws2_mdig_apply`: optional domain list")
+    parser.add_argument("--restart", action="store_true", help="`nfqws2_mdig_apply`: explicit restart `nfqws2`")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="linfix config")
     parser.add_argument("--json", action="store_true")
     return parser
 
@@ -1708,6 +1750,8 @@ def main(argv: list[str] | None = None) -> int:
             code, payload = action_config_general(args)
         elif args.action == "config.dns":
             code, payload = action_config_dns(args)
+        elif args.action == "nfqws2_mdig_apply":
+            code, payload = action_nfqws2_mdig_apply(args)
         elif args.action == "config.blockcheck":
             code, payload = action_config_blockcheck(args)
         elif args.action == "net.clear_ipv6_blackholes":

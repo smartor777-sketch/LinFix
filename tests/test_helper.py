@@ -311,6 +311,29 @@ class ZapretInstallEasyTests(unittest.TestCase):
         )
 
 
+class Nfqws2MdigApplyHelperActionTests(unittest.TestCase):
+    def test_action_allowed_and_gates(self) -> None:
+        from argparse import Namespace
+        from linfix import helper
+        self.assertIn("nfqws2_mdig_apply", helper.ALLOWED_ACTIONS)
+        base = dict(action="nfqws2_mdig_apply", service="zapret2", scope="zapret_only", apply_all="false", limit="5", explicit_confirm=True, restart=False, domains="", config="/etc/linfix/config.toml")
+        # no explicit confirm
+        with self.assertRaises(helper.HelperError):
+            helper.action_nfqws2_mdig_apply(Namespace(**{**base, "explicit_confirm": False}))
+        # apply_all=true rejected
+        with self.assertRaises(helper.HelperError):
+            helper.action_nfqws2_mdig_apply(Namespace(**{**base, "apply_all": "true"}))
+        # scope != zapret_only rejected
+        with self.assertRaises(helper.HelperError):
+            helper.action_nfqws2_mdig_apply(Namespace(**{**base, "scope": "system_all"}))
+        # bad service rejected
+        with self.assertRaises(helper.HelperError):
+            helper.action_nfqws2_mdig_apply(Namespace(**{**base, "service": "evil"}))
+        # bad limit rejected
+        with self.assertRaises(helper.HelperError):
+            helper.action_nfqws2_mdig_apply(Namespace(**{**base, "limit": "7"}))
+
+
 if __name__ == "__main__":
     unittest.main()
 
