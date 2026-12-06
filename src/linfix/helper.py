@@ -49,6 +49,7 @@ ALLOWED_ACTIONS = {
     "config.general",
     "config.dns",
     "nfqws2_mdig_apply",
+    "apply_system_dns_x",
     "config.guard",
     "config.guard.watchdog",
     "config.blockcheck",
@@ -413,6 +414,48 @@ def action_config_dns(args: argparse.Namespace) -> tuple[int, dict[str, object]]
                 target.unlink()
             raise HelperError(f"после правки конфиг некорректен: {exc}") from exc
     return 0, {"ok": True, "key": key, "value": value, **meta}
+
+
+def action_apply_system_dns_x(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    """Design-1 app->X (global system DNS -> one third-party X) via helper allowlist.
+
+    Explicitly-confirmed stage-5-style system-DNS change; NOT silent; NOT route-all;
+    `apply_all=false`; `nfqws2 system DNS not changed`; `check_provider` first;
+    backup + rollback; `system_dns_changed` honest. No arbitrary shell.
+    """
+    from . import dns as dns_mod
+
+    if not args.explicit_confirm:
+        raise HelperError("apply_system_dns_x: `explicit_confirm=true` required; nothing applied")
+    if (args.apply_all or "false").lower() not in {"false", "0", "no"}:
+        raise HelperError("apply_system_dns_x: apply_all=false only")
+
+    provider_id = (args.provider or "quad9").strip()
+    if provider_id == dns_mod.SYSTEM_PROVIDER:
+        raise HelperError("apply_system_dns_x: X must be a third-party provider, not system DNS")
+    protocol = (args.protocol or "plain").strip().lower() or "plain"
+    if protocol not in {"plain", "dot", "doh"}:
+        raise HelperError("apply_system_dns_x: dns_protocol должен быть plain|dot|doh")
+
+    custom_servers = [s for s in re.split(r"[\s,]+", (args.custom_server or "").strip()) if s] or None
+
+    try:
+        result = dns_mod.apply_system_dns_x(
+            provider_id,
+            test_domain=(args.test_domain or "example.com").strip(),
+            protocol=protocol,
+            explicit_confirm=True,
+            custom_servers=custom_servers,
+            backup_dir=(args.backup_dir or None),
+            resolv_conf=(args.resolv_conf or "/etc/resolv.conf"),
+            network_interfaces=(args.network_interfaces if args.network_interfaces is not None else "/etc/network/interfaces"),
+            x_server=(args.x_server or None),
+            apply_all=False,
+        )
+    except ValueError as exc:
+        raise HelperError(f"apply_system_dns_x: {exc}") from exc
+    code = 0 if result.get("ok") else 1
+    return code, result
 
 
 def action_nfqws2_mdig_apply(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
@@ -1707,6 +1750,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--domains", default="", help="`nfqws2_mdig_apply`: optional domain list")
     parser.add_argument("--restart", action="store_true", help="`nfqws2_mdig_apply`: explicit restart `nfqws2`")
     # `--config` один раз (выше): дубликат `argparse` → `conflicting option string: --config`.
+    parser.add_argument("--provider", default="quad9", help="`apply_system_dns_x`: third-party X provider id (e.g. quad9/google/cloudflare/custom)")
+    parser.add_argument("--protocol", default="plain", help="`apply_system_dns_x`: dns_protocol plain|dot|doh")
+    parser.add_argument("--test-domain", default="example.com", help="`apply_system_dns_x`: domain for check_provider/verify")
+    parser.add_argument("--x-server", default="", help="`apply_system_dns_x`: explicit third-party X server IP (overrides provider)")
+    parser.add_argument("--custom-server", default="", help="`apply_system_dns_x`: custom X server(s) for provider=custom")
+    parser.add_argument("--backup-dir", default="", help="`apply_system_dns_x`: backup directory")
+    parser.add_argument("--resolv-conf", default="/etc/resolv.conf", help="`apply_system_dns_x`: resolv.conf path")
+    parser.add_argument("--network-interfaces", default="/etc/network/interfaces", help="`apply_system_dns_x`: ifupdown interfaces path ('' to skip)")
     parser.add_argument("--json", action="store_true")
     return parser
 
@@ -1752,6 +1803,8 @@ def main(argv: list[str] | None = None) -> int:
             code, payload = action_config_dns(args)
         elif args.action == "nfqws2_mdig_apply":
             code, payload = action_nfqws2_mdig_apply(args)
+        elif args.action == "apply_system_dns_x":
+            code, payload = action_apply_system_dns_x(args)
         elif args.action == "config.blockcheck":
             code, payload = action_config_blockcheck(args)
         elif args.action == "net.clear_ipv6_blackholes":

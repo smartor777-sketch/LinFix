@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from linfix import dns
@@ -204,6 +205,81 @@ class MdigCustomResolveTests(unittest.TestCase):
         query = dns._mdig_make_query(mdig, "example.com", "4", 5.0)
         self.assertGreater(len(query), 12)  # DNS header + question
         self.assertEqual(query[12:], b"\x07example\x03com\x00\x00\x01\x00\x01")
+
+class ApplySystemDnsXTests(unittest.TestCase):
+    def _write(self, tmp: Path, name: str, text: str) -> Path:
+        path = tmp / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_apply_all_raises(self) -> None:
+        from linfix import dns as dns_mod
+        with self.assertRaises(ValueError):
+            dns_mod.apply_system_dns_x("quad9", explicit_confirm=True, apply_all=True)
+
+    def test_system_provider_x_raises(self) -> None:
+        from linfix import dns as dns_mod
+        with self.assertRaises(ValueError):
+            dns_mod.apply_system_dns_x("system", explicit_confirm=True)
+
+    def test_nothing_applied_without_explicit_confirm(self) -> None:
+        from linfix import dns as dns_mod
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            resolv = self._write(tmp, "resolv.conf", "nameserver 8.8.8.8\n")
+            with mock.patch.object(dns_mod, "check_provider") as cp:
+                r = dns_mod.apply_system_dns_x("quad9", explicit_confirm=False, resolv_conf=resolv, network_interfaces=None)
+            self.assertFalse(r["applied"]); self.assertFalse(r["system_dns_changed"])
+            self.assertEqual(resolv.read_text(encoding="utf-8"), "nameserver 8.8.8.8\n")
+            cp.assert_not_called()
+
+    def test_apply_x_with_backup_and_verify(self) -> None:
+        from linfix import dns as dns_mod
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            resolv = self._write(tmp, "resolv.conf", "nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
+            iface = self._write(tmp, "interfaces", "iface ens3 inet static\n    dns-nameservers 8.8.8.8 1.1.1.1\n")
+            def fake_check(provider_id, **kw):
+                return {"ok": True, "dns_server": "9.9.9.9", "dns_protocol": "plain", "tested_domain": kw.get("test_domain"), "error": "",
+                        "system_dns_changed": False, "apply_all": False}
+            with mock.patch.object(dns_mod, "check_provider", side_effect=fake_check):
+                r = dns_mod.apply_system_dns_x(
+                    "quad9", test_domain="rutracker.org", explicit_confirm=True,
+                    backup_dir=tmp / "bak", resolv_conf=resolv, network_interfaces=iface,
+                )
+            self.assertTrue(r["ok"], r); self.assertTrue(r["applied"]); self.assertTrue(r["system_dns_changed"])
+            self.assertFalse(r["nfqws2_system_dns_changed"]); self.assertFalse(r["apply_all"]); self.assertTrue(r["no_silent_fallback"])
+            self.assertEqual(r["X"], "9.9.9.9")
+            self.assertEqual(resolv.read_text(encoding="utf-8"), "nameserver 9.9.9.9\n")
+            self.assertIn("dns-nameservers 9.9.9.9", iface.read_text(encoding="utf-8"))
+            self.assertTrue(r["backup"]); self.assertTrue((tmp / "bak" / "resolv.conf").exists())
+
+    def test_no_silent_switch_when_x_fails(self) -> None:
+        from linfix import dns as dns_mod
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            resolv = self._write(tmp, "resolv.conf", "nameserver 8.8.8.8\n")
+            def fake_check(provider_id, **kw):
+                return {"ok": False, "error": "X down"}
+            with mock.patch.object(dns_mod, "check_provider", side_effect=fake_check):
+                r = dns_mod.apply_system_dns_x("quad9", explicit_confirm=True, backup_dir=tmp / "bak", resolv_conf=resolv, network_interfaces=None)
+            self.assertFalse(r["ok"]); self.assertFalse(r["applied"]); self.assertFalse(r["system_dns_changed"])
+            self.assertEqual(resolv.read_text(encoding="utf-8"), "nameserver 8.8.8.8\n")
+
+    def test_rollback_on_verify_failure(self) -> None:
+        from linfix import dns as dns_mod
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            resolv = self._write(tmp, "resolv.conf", "nameserver 8.8.8.8\n")
+            calls = {"n": 0}
+            def fake_check(provider_id, **kw):
+                calls["n"] += 1
+                ok = calls["n"] == 1
+                return {"ok": ok, "dns_server": "x", "error": "" if ok else "verify fail"}
+            with mock.patch.object(dns_mod, "check_provider", side_effect=fake_check):
+                r = dns_mod.apply_system_dns_x("quad9", explicit_confirm=True, backup_dir=tmp / "bak", resolv_conf=resolv, network_interfaces=None)
+            self.assertFalse(r["ok"]); self.assertTrue(r["rolled_back"]); self.assertFalse(r["system_dns_changed"])
+            self.assertEqual(resolv.read_text(encoding="utf-8"), "nameserver 8.8.8.8\n")
 
 
 if __name__ == "__main__":

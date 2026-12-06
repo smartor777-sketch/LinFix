@@ -1856,6 +1856,43 @@ def _is_ip(value: str) -> bool:
         return False
 
 
+def apply_system_dns_x(
+    *,
+    provider_id: str = "quad9",
+    test_domain: str = "example.com",
+    protocol: str = "plain",
+    explicit_confirm: bool = False,
+    x_server: str = "",
+    custom_server: str = "",
+    backup_dir: str = "",
+    apply_all: bool = False,
+) -> tuple[int, dict[str, object]]:
+    """Design-1 app->X via pkexec `apply_system_dns_x` helper. NOTHING applied unless explicit_confirm=true.
+
+    Global system DNS -> one third-party X (MVP X=9.9.9.9/quad9); check_provider first;
+    no silent fallback/custom->system/no silent downgrade; apply_all=false; not route-all;
+    `nfqws2 system DNS not changed`; backup+rollback; `system_dns_changed` honest.
+    """
+    if not explicit_confirm:
+        return EXIT_ERROR, {"ok": False, "error": "explicit_confirm=true required; nothing applied",
+                            "applied": False, "system_dns_changed": False, "apply_all": False, "nfqws2_system_dns_changed": False}
+    if apply_all:
+        return EXIT_ERROR, {"ok": False, "error": "apply_all=false only; not route-all",
+                            "applied": False, "system_dns_changed": False, "apply_all": False}
+    args = [
+        "--provider", provider_id,
+        "--test-domain", test_domain,
+        "--protocol", protocol,
+        "--x-server", x_server,
+        "--custom-server", custom_server,
+        "--backup-dir", backup_dir,
+        "--apply-all", "false",
+        "--explicit-confirm",
+    ]
+    code, payload = util.run_helper("apply_system_dns_x", args)
+    return code, payload
+
+
 def nfqws2_mdig_apply_helper(
     cfg: Config,
     *,

@@ -1,8 +1,16 @@
 """Safe custom DNS providers for LinFix-only checks.
 
 Custom DNS can be used by LinFix's own checks for domains from the Zapret
-hostlist. This module never changes /etc/resolv.conf, NetworkManager,
+hostlist. By default this module never changes /etc/resolv.conf, NetworkManager,
 systemd-resolved, nfqws2, mdig, or TgWsProxy.
+
+Separate, explicitly-confirmed stage-5-style change (NOT silent):
+`apply_system_dns_x(..., explicit_confirm=True)` implements **Design-1 app->X**
+(global system DNS -> one third-party X) on the plain-resolv.conf/ifupdown
+mechanism, with `check_provider` first, backup + rollback, `system_dns_changed`
+honest, no silent fallback/custom->system/no silent downgrade, `apply_all=false`,
+not route-all, and `nfqws2 system DNS not changed`. `set_dns_setting(...)` only
+changes LinFix-own `dns.*` config, not system DNS.
 """
 
 from __future__ import annotations
@@ -793,3 +801,173 @@ def read_help_text(name: str = "dns-protocols.md") -> str:
         except OSError:
             continue
     return ""
+
+
+def apply_system_dns_x(
+    provider_id: str,
+    *,
+    test_domain: str = "example.com",
+    protocol: str = "plain",
+    explicit_confirm: bool = False,
+    custom_servers: list[str] | tuple[str, ...] | None = None,
+    backup_dir: "Path | str | None" = None,
+    resolv_conf: "Path | str" = "/etc/resolv.conf",
+    network_interfaces: "Path | str | None" = "/etc/network/interfaces",
+    x_server: str | None = None,
+    provider: DnsProvider | None = None,
+    apply_all: bool = False,
+    scope: str = "global_dns_service",
+) -> dict[str, object]:
+    """Design-1 app->X: global system DNS -> one third-party X, no silent, backup+rollback.
+
+    NOTE: this is an explicitly-confirmed stage-5-style system-DNS change. It is
+    separate from LinFix-own `dns.*` config (`set_dns_setting`), and it does NOT
+    change nfqws2 (`nfqws2 system DNS not changed`), does NOT route all traffic
+    (`apply_all=false`), does NOT add silent fallback / custom->system / silent
+    downgrade, and does NOT touch per-site steering. Nothing is applied unless
+    `explicit_confirm=true`; `X` is verified with `check_provider` first; system
+    DNS is backed up; on any error it is restored. No raw DNS saved, no secrets.
+
+    MVP mechanism: plain `/etc/resolv.conf` `nameserver X` + optional ifupdown
+    `dns-nameservers X`. (Other managers — systemd-resolved/NetworkManager/
+    netplan/... — require their own path; this function targets the plain case.)
+    """
+    protocol = protocol.strip().lower() or "plain"
+    if protocol not in {"plain", "dot", "doh"}:
+        raise ValueError("dns_protocol должен быть plain|dot|doh")
+    if apply_all:
+        raise ValueError("apply_all=false only; this does not route all traffic")
+
+    selected = provider or provider_by_id(provider_id)
+    if provider_id == SYSTEM_PROVIDER:
+        raise ValueError("X must be a third-party provider, not system DNS")
+
+    # pick X
+    if x_server:
+        x = x_server.strip()
+        if not is_dns_server(x):
+            raise ValueError(f"invalid X server: {x!r}")
+    else:
+        servers = _provider_servers_for_apply(provider_id, selected, custom_servers)
+        if not servers:
+            raise ValueError("no third-party X server available for provider")
+        x = servers[0]
+
+    result: dict[str, object] = {
+        "ok": False,
+        "applied": False,
+        "X": x,
+        "provider": provider_id,
+        "dns_protocol": protocol,
+        "tested_domain": test_domain,
+        "scope": scope,
+        "design": "app->X only; no silent fallback/custom->system/no silent downgrade",
+        "system_dns_changed": False,
+        "nfqws2_system_dns_changed": False,  # nfqws2 system DNS not changed
+        "apply_all": False,
+        "explicit_confirm": bool(explicit_confirm),
+        "no_silent_fallback": True,
+        "not_route_all": True,
+        "backup": [],
+        "rolled_back": False,
+        "error": "",
+    }
+
+    if not explicit_confirm:
+        result["error"] = "explicit_confirm=true required; nothing applied"
+        return result
+
+    resolv_path = Path(resolv_conf)
+    iface_path = Path(network_interfaces) if network_interfaces else None
+
+    # verify X first (check_provider no fallback); refuse silent switch on failure
+    chk = check_provider(
+        provider_id if provider_id != CUSTOM_PROVIDER else CUSTOM_PROVIDER,
+        protocol=protocol,
+        test_domain=test_domain,
+        custom_servers=list(custom_servers or ([x] if provider_id == CUSTOM_PROVIDER else [])),
+        provider=selected,
+    )
+    result["check_provider"] = {k: chk.get(k) for k in ("ok", "dns_server", "dns_protocol", "tested_domain", "error")}
+    if not chk.get("ok"):
+        result["error"] = f"check_provider failed for X={x}; not switching (no silent fallback)"
+        return result
+
+    # backup
+    backups: list[tuple[Path, Path | None]] = []
+    bdir = Path(backup_dir) if backup_dir else (default_state_dir() / "backups" / "system-dns-x")
+    try:
+        bdir.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        bdir = Path("/tmp/linfix-system-dns-x-backup")
+        bdir.mkdir(parents=True, exist_ok=True)
+
+    def _backup_one(path: Path | None, tag: str) -> None:
+        if path is None or not path.exists():
+            backups.append((path or Path(tag), None)); return
+        dst = bdir / tag
+        dst.write_bytes(path.read_bytes())
+        backups.append((path, dst))
+        result["backup"].append(str(dst))  # type: ignore[union-attr]
+
+    original_resolv = resolv_path.read_bytes() if resolv_path.exists() else b""
+    original_iface = iface_path.read_bytes() if (iface_path and iface_path.exists()) else None
+
+    try:
+        _backup_one(resolv_path, "resolv.conf")
+        if iface_path is not None:
+            _backup_one(iface_path, "interfaces")
+
+        # apply Design-1: global app->X, single nameserver, NO silent fallback
+        new_resolv = (f"nameserver {x}\n").encode("utf-8")
+        resolv_path.write_bytes(new_resolv)
+
+        if iface_path is not None and original_iface is not None:
+            txt = original_iface.decode("utf-8", errors="replace")
+            lines = []
+            for line in txt.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("dns-nameservers"):
+                    indent = line[: len(line) - len(line.lstrip())]
+                    line = f"{indent}dns-nameservers {x}"
+                lines.append(line)
+            iface_path.write_text("\n".join(lines) + ("\n" if txt.endswith("\n") else ""), encoding="utf-8")
+
+        result["applied"] = True
+        result["system_dns_changed"] = True
+
+        # verify app->X actually resolves now (no silent fallback)
+        verify = check_provider(SYSTEM_PROVIDER, protocol="plain", test_domain=test_domain, timeout=5.0)
+        result["verify_system"] = {k: verify.get(k) for k in ("ok", "dns_server", "error")}
+        if not verify.get("ok"):
+            raise RuntimeError("verify failed: system resolve not ok after apply")
+
+        result["ok"] = True
+        result["applied"] = True
+        return result
+    except Exception as exc:  # rollback
+        result["error"] = f"{type(exc).__name__}: {exc}"
+        # restore backups
+        try:
+            resolv_path.write_bytes(original_resolv)
+            if iface_path is not None and original_iface is not None:
+                iface_path.write_bytes(original_iface)
+            result["rolled_back"] = True
+        except Exception as rb:
+            result["error"] = f"{result['error']}; rollback error: {rb}"
+        result["applied"] = False
+        result["system_dns_changed"] = False
+        result["ok"] = False
+        return result
+
+
+def _provider_servers_for_apply(
+    provider_id: str,
+    selected: DnsProvider | None,
+    custom_servers: list[str] | tuple[str, ...] | None,
+) -> list[str]:
+    if provider_id == CUSTOM_PROVIDER or provider_id not in PROVIDER_BY_ID:
+        return parse_servers(list(custom_servers or []))
+    if selected is not None:
+        return [*selected.ipv4, *selected.ipv6]
+    return []

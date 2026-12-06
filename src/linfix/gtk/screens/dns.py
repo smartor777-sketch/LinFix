@@ -352,6 +352,15 @@ class DnsScreen:
         self.nfqws2_mdig_dry_apply_button.set_halign(Gtk.Align.START)
         common.pack(self.routing_box, self.nfqws2_mdig_dry_apply_button)
 
+        # stage-5-style app->X (system DNS -> one third-party X=9.9.9.9, MVP; NOT silent; NOT route-all;
+        # NOT nfqws2 system DNS; backup+rollback; explicit confirm; needs root/helper). NOT stage-4.1 nfqws2.
+        self.apply_system_dns_x_button = common.button(
+            _("⚠️ app→X: system DNS → 9.9.9.9 (explicit)"), lambda _: self.apply_system_dns_x()
+        )
+        self.apply_system_dns_x_button.set_hexpand(False)
+        self.apply_system_dns_x_button.set_halign(Gtk.Align.START)
+        common.pack(self.routing_box, self.apply_system_dns_x_button)
+
         self.scope_label = common.label(
             _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
             wrap=True,
@@ -414,6 +423,55 @@ class DnsScreen:
 
         self._update_custom_sensitivity()
         self.load()
+
+    def apply_system_dns_x(self, _button=None) -> None:
+        """Design-1 app->X (system DNS -> 9.9.9.9, MVP; not silent; backup+rollback; explicit)."""
+        title = _("app→X: system DNS → 9.9.9.9")
+        prompt = _(
+            "Изменить СИСТЕМНЫЙ DNS ОС-wide на X=9.9.9.9 (Quad9)?\n\n"
+            "Design-1 app→X only. NOT silent. NOT route-all. NOT nfqws2. "
+            "`nfqws2 system DNS not changed`. `apply_all=false`.\n"
+            "check_provider(X) сначала; backup; rollback при ошибке; `system_dns_changed` honest.\n"
+            "Нужны права (root/pkexec-helper). Ничего не применяется без подтверждения."
+        )
+        dialog = Gtk.MessageDialog(
+            transient_for=self.app.window,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.NONE,
+            text=prompt,
+        )
+        dialog.add_button(_("Отмена"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(_("Применить app→X"), Gtk.ResponseType.APPLY)
+        response = dialog.run()
+        dialog.destroy()
+        if response != Gtk.ResponseType.APPLY:
+            return
+
+        def job():
+            return api.apply_system_dns_x(
+                provider_id="quad9",
+                test_domain="rutracker.org",
+                protocol="plain",
+                explicit_confirm=True,  # пользователь нажал кнопку + подтвердил
+                apply_all=False,
+            )
+
+        def done(result) -> None:
+            code, payload = result
+            common.scrollable_message(
+                self.app,
+                _("app→X system DNS\n\n") + "\n".join(f"{k}: {v}" for k, v in sorted(payload.items())),
+                title=title,
+                message_type=Gtk.MessageType.INFO if payload.get("ok") else Gtk.MessageType.ERROR,
+            )
+
+        def failed(exc: Exception) -> None:
+            common.scrollable_message(
+                self.app, _("app→X ошибка: {err}").format(err=exc), title=title, message_type=Gtk.MessageType.ERROR
+            )
+
+        run_in_thread(job, on_done=done, on_error=failed)
 
     def set_subsection(self, mode: str) -> None:
         """Show only the selected DNS subsection (like «Диагностика» modes)."""
