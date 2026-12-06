@@ -145,11 +145,27 @@ def toast(app, text: str) -> None:
         )
 
 
+#: Пороги, после которых сообщение показывается скроллируемым окном.
+#: Длинные ошибки (напр. при подборе стратегии) не должны растягивать
+#: диалог так, что кнопка «Копировать» уезжает за низ экрана.
+MESSAGE_SCROLL_CHARS = 1000
+MESSAGE_SCROLL_LINES = 16
+
+
+def _is_long_message(text: str) -> bool:
+    return len(text) > MESSAGE_SCROLL_CHARS or text.count("\n") + 1 > MESSAGE_SCROLL_LINES
+
+
 def message(app, text: str, *, message_type: "Gtk.MessageType" = None) -> None:
     if app.window is None:
         return
     if message_type is None:
         message_type = Gtk.MessageType.INFO
+    # Длинный текст: скроллируемое + resizable окно с видимой кнопкой
+    # «Копировать» и копированием ПОЛНОГО текста (см. scrollable_message).
+    if _is_long_message(text):
+        scrollable_message(app, text, message_type=message_type)
+        return
     dialog = Gtk.MessageDialog(
         transient_for=app.window,
         flags=Gtk.DialogFlags.MODAL,

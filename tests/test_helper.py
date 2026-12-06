@@ -387,3 +387,11 @@ class MtuIncreaseFlagTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(payload["ok"])
         self.assertIn(["ip", "link", "set", "wlo1", "mtu", "1492"], calls)
+
+
+class BuildParserTests(unittest.TestCase):
+    def test_build_parser_no_conflicting_option_strings(self) -> None:
+        """Регрессия: `--config` не должен добавляться дважды (argparse conflict)."""
+        parser = helper.build_parser()  # не должно бросать argparse.ArgumentError
+        args = parser.parse_args(["config.blockcheck"])  # action обязательна
+        self.assertTrue(args.config)  # `--config` присутствует

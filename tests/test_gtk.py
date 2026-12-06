@@ -1323,6 +1323,25 @@ class MessageCopyTests(unittest.TestCase):
         self.assertIn(("Копировать", Gtk.ResponseType.APPLY), d.buttons)
         self.assertEqual(clipboard.copied[0], "nfqws2 + mdig output\n" + "x" * 5000)  # full text copied
 
+    def test_long_message_uses_scrollable_window_with_visible_copy(self) -> None:
+        from linfix.gtk.screens import common
+        app = type("App", (), {})()
+        app.window = object()
+        seen = {}
+        def fake_scrollable(app, text, *, title=None, message_type=None):
+            seen["text"] = text; seen["message_type"] = message_type
+        # порог по длине
+        long_by_chars = "x" * (common.MESSAGE_SCROLL_CHARS + 1)
+        # порог по количеству строк (типично для ошибок подбора стратегии)
+        long_by_lines = "\n".join(f"err {n}" for n in range(common.MESSAGE_SCROLL_LINES + 5))
+        with patch.object(common, "scrollable_message", fake_scrollable), \
+                patch.object(common.Gtk, "MessageDialog", side_effect=AssertionError("MessageDialog must not be used for long text")):
+            common.message(app, long_by_chars)
+            self.assertEqual(seen["text"], long_by_chars)
+            common.message(app, long_by_lines, message_type=common.Gtk.MessageType.ERROR)
+            self.assertEqual(seen["text"], long_by_lines)
+            self.assertEqual(seen["message_type"], common.Gtk.MessageType.ERROR)
+
     def test_message_has_copy_button_and_copies_text(self) -> None:
         from linfix.gtk.screens import common
 

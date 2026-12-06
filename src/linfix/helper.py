@@ -1706,7 +1706,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scope", default="zapret_only", help="`nfqws2_mdig_apply`: zapret_only")
     parser.add_argument("--domains", default="", help="`nfqws2_mdig_apply`: optional domain list")
     parser.add_argument("--restart", action="store_true", help="`nfqws2_mdig_apply`: explicit restart `nfqws2`")
-    parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="linfix config")
+    # `--config` один раз (выше): дубликат `argparse` → `conflicting option string: --config`.
     parser.add_argument("--json", action="store_true")
     return parser
 
