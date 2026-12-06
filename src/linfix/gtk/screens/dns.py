@@ -355,7 +355,7 @@ class DnsScreen:
         # stage-5-style app->X (system DNS -> one third-party X=9.9.9.9, MVP; NOT silent; NOT route-all;
         # NOT nfqws2 system DNS; backup+rollback; explicit confirm; needs root/helper). NOT stage-4.1 nfqws2.
         self.apply_system_dns_x_button = common.button(
-            _("⚠️ app→X: system DNS → 9.9.9.9 (explicit)"), lambda _: self.apply_system_dns_x()
+            _("⚠️ Сменить DNS app→X (explicit, Design-1)"), lambda _: self.apply_system_dns_x()
         )
         self.apply_system_dns_x_button.set_hexpand(False)
         self.apply_system_dns_x_button.set_halign(Gtk.Align.START)
@@ -449,12 +449,17 @@ class DnsScreen:
             return
 
         def job():
+            provider_id = self.routing_provider_combo.get_active_id() or "quad9"
+            if provider_id in (dns.SYSTEM_PROVIDER, None):
+                provider_id = "quad9"  # app→X требует сторонний X; по умолчанию quad9 (9.9.9.9)
+            custom_server = self.custom_entry.get_text().strip() if provider_id == dns.CUSTOM_PROVIDER else ""
             return api.apply_system_dns_x(
-                provider_id="quad9",
+                provider_id=provider_id,
                 test_domain="rutracker.org",
                 protocol="plain",
                 explicit_confirm=True,  # пользователь нажал кнопку + подтвердил
                 apply_all=False,
+                custom_server=custom_server,
             )
 
         def done(result) -> None:
