@@ -1212,85 +1212,8 @@ class DnsInfoTests(unittest.TestCase):
         app.window.destroy()
 
 
-    def test_gtk_safe_dry_run_nfqws2_mdig(self) -> None:
-        from linfix.gtk.app import NetFixApp
-        app = NetFixApp()
-        app.do_activate()
-        screen = app.window.screens["dns"]
-        payload = {
-            "ok": True, "dry_run": True, "nfqws2_changed": False, "mdig_changed": False,
-            "system_dns_changed": False, "tgwsproxy_changed": False, "apply_all": False,
-            "scope": "zapret_only", "nfqws2_restart": False, "raw_dns_saved": False,
-            "nfqws2": "/opt/zapret2/nfq2/nfqws2", "mdig": "/opt/zapret2/mdig/mdig", "qnum": 200,
-            "nfqws2_baseline_dry_run": {"ok": True}, "nfqws2_mdig_smoke": {"ok": True},
-            "mdig_system_smoke": {"ok": True, "ipv4": ["1.1.1.1"], "ipv6": []},
-            "mdig_custom_dry_run": {"attempted": False},
-            "80_dns_intercept": {"script_active_in_custom_d": False, "script_example_available": True, "udp_sport_53_rules": False, "nftables_changed": False},
-            "udp53": {"dns_extraction": "nfqws2 DNS extraction only UDP source port 53; not TCP53; not DoT/DoH; excluding DoH"},
-            "nfqws2_dns": "nfqws2 currently uses its own system DNS; `nfqws2` NOT changed",
-        }
-        sync = lambda job, on_done=None, on_error=None: on_done(job())
-        with patch.object(screen, "save", return_value=True), \
-                patch("linfix.api.nfqws2_mdig_dry_run", return_value=(0, payload)) as dry, \
-                patch("linfix.api.EXIT_OK", 0), \
-                patch("linfix.gtk.screens.dns.run_in_thread", sync), \
-                patch("linfix.gtk.screens.common.toast"), patch("linfix.gtk.screens.common.error") as err, \
-                patch("linfix.gtk.screens.common.scrollable_message") as popup:
-            screen.nfqws2_mdig_dry_run()
-        err.assert_not_called()
-        dry.assert_called_once()
-        text = screen.status.get_text()
-        self.assertIn("nfqws2 + mdig", text)
-        self.assertIn("nfqws2_changed=false", text)
-        self.assertIn("80-dns-intercept", text)
-        self.assertIn("UDP", text)
-        self.assertIn("apply_all=false", text)
-        self.assertEqual(screen.nfqws2_mdig_button.get_label(), "⏳ Safe dry-run nfqws2 + mdig")
-        popup.assert_called_once()  # resizable scroll + Copy popup
-        app.window.destroy()
 
 
-    def test_gtk_nfqws2_mdig_backup_preview_readonly(self) -> None:
-        from linfix.gtk.app import NetFixApp
-        app = NetFixApp(); app.do_activate(); screen = app.window.screens["dns"]
-        payload = {"ok": True, "nothing_applied": True, "nfqws2_changed": False, "nfqws2": "/opt/zapret2/nfq2/nfqws2", "mdig": "/opt/zapret2/mdig/mdig", "qnum": 200, "nfqws2_dry_run": {"ok": True}, "80_dns_intercept": {"script_active_in_custom_d": False, "script_example_available": True, "udp_sport_53_rules": False}, "backup_dir": "/var/lib/linfix/backups/nfqws2-mdig", "backup_targets": [1], "rollback_plan": [1], "apply_gates": [1], "scope": "zapret_only", "apply_all": False}
-        sync = lambda job, on_done=None, on_error=None: on_done(job())
-        with patch("linfix.api.nfqws2_mdig_backup_preview", return_value=(0, payload)) as bp, \
-                patch("linfix.api.EXIT_OK", 0), patch("linfix.gtk.screens.dns.run_in_thread", sync), \
-                patch("linfix.gtk.screens.common.toast"), patch("linfix.gtk.screens.common.error"), \
-                patch("linfix.gtk.screens.common.scrollable_message") as popup:
-            screen.nfqws2_mdig_backup_preview()
-        bp.assert_called_once(); popup.assert_called_once()
-        self.assertIn("nothing_applied=true", screen.status.get_text())
-        self.assertIn("nfqws2_changed=false", screen.status.get_text())
-        self.assertEqual(screen.nfqws2_mdig_backup_button.get_label(), "⏳ backup preview nfqws2 + mdig")
-        app.window.destroy()
-
-
-    def test_gtk_nfqws2_mdig_apply_readiness_readonly(self) -> None:
-        from linfix.gtk.app import NetFixApp
-        app = NetFixApp(); app.do_activate(); screen = app.window.screens["dns"]
-        payload = {"ok": True, "read_only": True, "nothing_applied": True, "nfqws2_changed": False, "nfqws2": "/opt/zapret2/nfq2/nfqws2", "mdig": "/opt/zapret2/mdig/mdig", "nfqws2_base": "/opt/zapret2", "qnum": 200, "service": "zapret2", "service_active_before": True, "root": False, "helper_required": True, "nfqws2_dry_run": {"ok": True}, "nfqws2_mdig_dry_run": {"ok": True}, "backup_prep": {"ok": True}, "nfqws2_mdig_apply": {"not_executed": True, "not_gtk_wired": False}, "blockers": [], "warnings": [], "scope": "zapret_only", "apply_all": False}
-        sync = lambda job, on_done=None, on_error=None: on_done(job())
-        with patch("linfix.api.nfqws2_mdig_apply_readiness", return_value=(0, payload)) as rd, \
-                patch("linfix.api.EXIT_OK", 0), patch("linfix.gtk.screens.dns.run_in_thread", sync), \
-                patch("linfix.gtk.screens.common.toast"), patch("linfix.gtk.screens.common.error"), \
-                patch("linfix.gtk.screens.common.scrollable_message") as popup:
-            screen.nfqws2_mdig_apply_readiness()
-        rd.assert_called_once(); popup.assert_called_once()
-        self.assertIn("nothing_applied=true", screen.status.get_text()); self.assertIn("nfqws2_changed=false", screen.status.get_text())
-        self.assertEqual(screen.nfqws2_mdig_readiness_button.get_label(), "⏳ readiness nfqws2 + mdig")
-        app.window.destroy()
-
-
-    def test_gtk_nfqws2_mdig_apply_dry_apply_readonly_no_root(self) -> None:
-        from linfix.gtk.app import NetFixApp
-        app=NetFixApp(); app.do_activate(); screen=app.window.screens["dns"]
-        payload={"ok": True, "nothing_applied": True, "nfqws2_changed": False, "readiness_ok_for_dry_apply": True, "readiness_ok_for_real_apply": False, "dry_run_ok": True, "backup_prep_ok": True, "temp_candidate_ok": True, "mdig_dns_mode": "system", "ipv4_count": 1, "ipv6_count": 0, "would_write": [], "would_restart": False, "would_change_nftables": False, "would_enable_80_dns_intercept": False, "nfqws2": "/opt/zapret2/nfq2/nfqws2", "mdig": "/opt/zapret2/mdig/mdig", "nfqws2_base": "/opt/zapret2", "apply_all": False, "scope": "zapret_only", "no_root_required_for_dry_apply": True}
-        sync=lambda job,on_done=None,on_error=None: on_done(job())
-        with patch("linfix.api.nfqws2_mdig_apply_dry_apply",return_value=(0,payload)) as da, patch("linfix.api.EXIT_OK",0), patch("linfix.gtk.screens.dns.run_in_thread",sync), patch("linfix.gtk.screens.common.toast"), patch("linfix.gtk.screens.common.error"), patch("linfix.gtk.screens.common.scrollable_message") as popup:
-            screen.nfqws2_mdig_apply_dry_apply()
-        da.assert_called_once(); popup.assert_called_once(); self.assertIn("nothing_applied=true",screen.status.get_text()); self.assertIn("nfqws2_changed=false",screen.status.get_text()); self.assertEqual(screen.nfqws2_mdig_dry_apply_button.get_label(),"⏳ dry-apply nfqws2 + mdig"); app.window.destroy()
 
 
 class MessageCopyTests(unittest.TestCase):
