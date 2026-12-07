@@ -1,504 +1,97 @@
 # LinFix
 
-**LinFix — Linux-панель настройки и диагностики сетевого доступа**.
+**LinFix — Linux-панель настройки и диагностики сетевого доступа.**
 
-Поставил `.deb`, открыл окно, нажал «Далее». Внутри — управляемая связка **zapret2/nfqws2** + **TgWsProxy** + **DNS-диагностика**.
+Поставил `.deb`, открыл окно, нажал «Далее». Внутри — управляемая связка **zapret2 / nfqws2** + **TgWsProxy** + **DNS** (проверка, per-site `nfqws2 + mdig`, и отдельная смена системного DNS).
 
-![Статус](docs/screenshot-status.png)
+Версия: **`1.0.15`**. Одно окно (GTK3) + CLI + `linfix-helper`, иконка в трее.
 
-## Как это выглядит
+---
 
-Панель — это одно окно с закреплёнными разделами: **Статус**, **Мастер настройки**, **Диагностика**,
-**TgWsProxy**, **Zapret**, **DNS**, **Сайты**, **Настройки**, **Логи**, **Справка**.
-Плюс иконка в трее, которая меняет цвет по состоянию системы.
-
-| Мастер настройки | Настройки |
-|---|---|
-| ![Мастер](docs/screenshot-wizard.png) | ![Настройки](docs/screenshot-settings.png) |
-
-| Домены TgWsProxy (`TgWsProxy`) | Списки доменов Zapret (`Zapret`) |
-|---|---|
-| ![Домены](docs/screenshot-domains.png) | ![Списки](docs/screenshot-hostlist.png) |
-
-| Сайты | Диагностика |
-|---|---|
-| ![Сайты](docs/screenshot-sitecheck.png) | ![Диагностика](docs/screenshot-doctor.png) |
-
-| Диагностика Telegram | Подбор стратегии |
-|---|---|
-| ![Диагностика Telegram](docs/screenshot-netdiag.png) | ![Подбор стратегии](docs/screenshot-strategies.png) |
-
-## Что умеет
-
-- **Мастер настройки** — пять шагов «Далее»: проверка системы → установка
-  zapret2 из GitHub → установка TgWsProxy из GitHub → CF-домены → автозапуск.
-  Пароль спрашивается только на привилегированных шагах (polkit/pkexec).
-- **Статус** — служба, процесс nfqws2, очередь/разметка, hostlist, домены,
-  TgWsProxy, порт и telegram-ссылка в одном экране.
-- **Домены** — список CF-доменов **именно для TgWsProxy** (Cloudflare-путь к
-  Telegram), а не список обхода zapret вообще. Обновление с GitHub, тест TLS
-  по отмеченным или по всему списку, добавление и удаление доменов прямо из
-  панели, с бэкапом hostlist и рестартом zapret.
-- **Списки** — весь hostlist zapret: свои домены, импорт по URL или из файла,
-  готовые источники (`get_antizapret`, `get_reestr`, `get_refilter`).
-  Чужие строки LinFix не перезаписывает — правит только свои блоки.
-- **Сайты** — проверка любого домена с объяснением причины: блокировка SNI,
-  блокировка TLS на IP, «дыра» PMTU, только HTTP, DNS. Если причина —
-  блокировка SNI и домена ещё нет в hostlist, он добавляется одной кнопкой.
-  Если домен уже там, но TLS не проходит, вердикт честный: «стратегия не
-  срабатывает», а не «добавьте домен».
-- **Диагностика** — три блока:
-  - системный отчёт: NFQUEUE, nftables, службы, hostlist, TLS до CF-доменов,
-    проверка реального видеопотока YouTube, VPN/TUN, guard;
-  - **Диагностика Telegram** — история прогонов в SQLite: время, вердикт,
-    были ли доступны DC напрямую и через прокси, скорость медиа. «Обновить»
-    запускает новый прогон и дописывает его в историю; двойной клик по
-    строке показывает подробности того прогона (DC на 443/80/5222, подмена
-    DNS, задержки, скорость медиа). Проверка через прокси — настоящий
-    MTProto-запрос (`req_pq` → `resPQ`), а не TCP-коннект. Хранятся
-    последние 100 прогонов, историю можно очистить;
-  - **подбор стратегии** — три шага: `blockcheck2.sh` перебирает варианты
-    (список задаётся секцией `[blockcheck] domains`, время — полем «секунд»),
-    затем «Проверить найденное» отсеивает варианты, ломающие медиа, и только
-    потом «Применить выбранную» записывает стратегию в конфиг с бэкапом.
-    Zapret на время замеров останавливается и включается обратно, в том числе
-    при отмене.
-- **Настройки** — порт, хост, verbose, размер лога, режим TgWsProxy
-  (трей/CLI), guard, автозапуск, профиль YouTube с проверкой/сравнением видео,
-  управление службами, ссылка `tg://proxy`.
-- **Логи** — journalctl обеих служб + хвост `proxy.log`; поиск, «Обновить»
-  и **«Копировать»** (в буфер попадает то, что видно, с учётом фильтра).
-- **Трей** — цвет иконки отражает состояние, меню управляет службами.
-
-## Проверка сайтов и MTU
-
-Раздел **«Сайты»** объясняет, почему домен не открывается, вместо гадания:
-
-| Вердикт | Что это | Поможет ли zapret |
-|---|---|---|
-| `ok` | сайт открывается | — |
-| `sni` | режут имя домена, его нет в hostlist | **да** (добавить в hostlist) |
-| `desync` | домен уже в hostlist, но TLS не проходит | нужна другая стратегия |
-| `tls_ip` | режут TLS на IP при любом SNI | нет |
-| `http_only` | HTTPS режется, HTTP работает | нет |
-| `ip_block` | TCP не устанавливается | нет |
-| `pmtu` | TLS проходит, но данные застревают | нет — проблема MTU |
-| `dns` | имя не резолвится | нет |
-
-Для `sni` внизу есть кнопка «Добавить в hostlist» — домен уходит в
-пользовательский блок и zapret перезапускается. Если домен уже добавлен
-(`desync`), кнопка неактивна: сначала подберите другую стратегию, иначе
-домен останется совсем без обхода.
-
-**Кнопка «Починить MTU»** есть в разделе «Сайты» всегда — MTU это
-самостоятельная настройка, а не только реакция на вердикт.
-
-![MTU](docs/screenshot-mtu.png)
-
-В диалоге:
-
-1. **поле MTU** — можно ввести любое значение 576…1500 (например, 1492 или 1400);
-2. **`tcp_mtu_probing=1`** — ядро само подберёт MTU; мягко и обратимо;
-3. **«Вернуть 1500»** — любой эксперимент обратим одним нажатием.
-
-Всё идёт через helper с белым списком: разрешён только MTU, диапазон
-576…1500, произвольные sysctl/команды недоступны. Увеличение MTU требует
-явного флага, поэтому случайно «заявить» больше, чем пропускает провайдер,
-нельзя.
-
-**Про профили desync.** В «Диагностике» есть таблица профилей: видно, какие
-правила реально работают, а какие nfqws2 игнорирует (путь к списку без
-`--hostlist=`). Игнорируемый профиль — не поломка, правило просто не
-применяется. Включать его вручную опасно: проверено, что такой профиль может ломать
-TLS, из-за чего перестанут открываться CF-домены Telegram. Ничего менять не
-нужно — таблица только показывает состояние.
-
-**Про удаление CF-доменов.** Они критичны для TgWsProxy: без них прокси не
-подключится. Поэтому и в «Списках», и в «Доменах» удаление таких доменов
-требует двойного подтверждения с явным предупреждением, а «Списки» помечают
-их как «CF (прокси) — нужен Telegram».
-
-Вручную то же самое:
+## Быстрый старт
 
 ```bash
-# посмотреть фактический MTU до сервера
-ping -4 -M do -s 1464 -c 1 1.1.1.1   # проходит
-ping -4 -M do -s 1472 -c 1 1.1.1.1   # не проходит → MTU 1492
-
-sudo sysctl -w net.ipv4.tcp_mtu_probing=1   # временно
-# или уменьшить MTU Wi-Fi: ip link set wlo1 mtu 1492
+# Debian/Ubuntu и др. .deb-системы
+sudo apt install ./linfix_1.0.15_all.deb      # или: sudo dpkg -i linfix_1.0.15_all.deb && sudo apt -f install
+# polkit/pkexec спрашивает пароль только для привилегированных шагов
+linfix-gui        # GTK-интерфейс   (или кнопка в меню приложений)
+linfix status     # CLI
+linfix --version  # -> linfix 1.0.15
 ```
 
-## Guard: защита от шторма соединений
-Если CF-путь Telegram отваливается, клиент в цикле переподключается, и
-TgWsProxy забивает канал соединениями — в итоге тормозит весь трафик, а не
-только Telegram. **Guard** останавливает прокси в этом сценарии.
+Из исходников (без `.deb`): `PYTHONPATH=src python3 -m linfix.cli …`, `PYTHONPATH=src python3 -m linfix.gtk.main`, `pip install .`.
 
-Раз в минуту он читает только новые строки `proxy.log`, считает
-`CF proxy failed` за окно (по умолчанию 20 за 60 с) и, если порог превышен,
-проверяет TLS до CF-доменов. Прокси останавливается **только если ошибки и
-TLS-тест провален** — одного всплеска ошибок недостаточно.
+---
 
-С 0.5.11 Guard также ловит сломанный H2-путь к Cloudflare: если CF
-открывает H2-канал, но не отдаёт заголовки ответа (медиа в Telegram не
-грузится), Guard сам выключает H2 и перезапускает прокси на рабочий WS-CF
-путь. Краткую справку можно открыть кнопкой «❓» рядом с Guard в
-«Настройках». Подробности: [docs/GUARD.md](docs/GUARD.md).
+## Разделы окна
 
-## Медиа Telegram: профиль zapret для CF
+**Статус · Мастер настройки · Диагностика · TgWsProxy · Zapret · DNS · Сайты · Настройки · Логи · Справка.**
 
-Если текст в Telegram работает, а медиа не грузится, причина обычно в
-профиле zapret: `tcpseg` режет TCP-сегменты и ломает передачу больших тел
-через HTTP/2. Рабочий профиль — `fake` + `multidisorder` для CF-доменов:
+- **Мастер настройки** — 5 шагов «Далее»: проверка системы → `zapret2` из GitHub → `TgWsProxy` из GitHub → CF-домены → автозапуск. Пароль только для привилегированных шагов (`pkexec`).
+- **Статус** — служба, `nfqws2`, `qnum`/`fwmark`, hostlist, TgWsProxy, порт/Telegram-ссылка.
+- **Диагностика** — doctor + **подбор стратегии desync** (`blockcheck2`, 3 шага, таблица найденных, «Применить выбранную» с backup; «Подбор» → подробный вывод/копия), `apply_strategy`.
+- **DNS** — `check_provider`, `dns_protocol plain|dot|doh`, `provider` (`system`/`quad9`/`cloudflare`/`google`/`custom`...), `scope=zapret_only`, no silent; **Тестирование** + **Custom DNS routing**.
+- **TgWsProxy / Zapret** — списки доменов, hostlist, CF-домены, restart/stop.
+- **Настройки** — Zapret2/TgWsProxy start-stop, `Очистить логи`, копирование proxy-ссылки, guard, шрифт.
+
+---
+
+## DNS
+
+### `nfqws2 + mdig` (Zapret-only, per-site, `nfqws2 system DNS not changed`)
+- **nfqws2** `--filter-l7=dns`, `udp sport 53 → NFQUEUE` (`80-dns-intercept`, `nftables`), `VERDICT_PASS`, reinject; **nfqws2 не меняет system DNS**, `nfqws2_changed` отдельно; plain **UDP-53 source-port-53**, **не** DoT/DoH; `nftables_changed` отдельно.
+- **mdig** (zapret2 `/opt/zapret2/mdig/mdig`, `mdig_wrapper`, `linfix-mdig-wrapper`): `--dns-make-query`/`--dns-parse-query`, `@server`, arbitrary domain list, cap, no raw DNS saved, no secrets, **no silent**; резолвит список → per-site **ipset** (`zapret-ip.txt`, `zapret-ip6.txt`, `zapret-hosts.txt`), **не** все приложения.
+- **`nfqws2 + mdig` apply** (`nfqws2_mdig_apply` + `nfqws2_mdig_apply_helper` + `linfix-helper`/`pkexec`): `nfqws2_changed=true` только после реального apply + verify + smoke + rollback; `explicit_confirm`; root/helper; dry-run first; `apply_all=false`, `scope=zapret_only`, `nfqws2 system DNS not changed`. **Readiness/dry-run делаются «под капотом».**
+- **`check_provider`** — `ok`, `dns_server`, `tested_dns_server`, `dns_protocol`, `tested_domain`, `addresses`, `timing_ms`, no fallback, no raw persisted; **system**-провайдер → `system_dns_provider`, `system_dns_server_ip`, `system_dns_resolved_upstream`.
+
+### Custom DNS routing + «Сохранить свой DNS»
+- custom-DNS (`provider=custom`, IPv4/IPv6 не из списка): проверка синтаксиса + **реальный A/AAAA** + `mdig`, **no silent system-DNS fallback**, `nfqws2`/system DNS **не меняются**; сохраняется `provider=custom`, `custom_servers`, `scope=zapret_only`, `apply_all=false`, **`custom_last_check`** (имя/IP + дата/время проверки), сохраняется после выхода/перезагрузки.
+- **«Проверить и сохранить свой DNS»** (+пояснение, поле custom только при выборе) — только при `custom`.
+- **«Системный DNS»** в Тестировании → **актуальный провайдер + IP** (`nameserver`, `resolvectl`, `FallbackDNS`...).
+
+### app→X (system DNS → X, Design-1, **отдельная явная кнопка**, `systemd-resolved`/`nmcli`)
+**`apply_system_dns_x` + `apply_system_dns_x_rollback` + `linfix-helper` + `pkexec` + GTK.** Меняет **системный DNS ОС-wide** на **один сторонний `X`** — отдельно от `nfqws2`. 
+
+- **`X` = `quad9`→`9.9.9.9` (MVP; меняется в меню), `cloudflare`→`1.1.1.1`, `google`, `custom`, ...** (`X` сторонний; `system`→X нельзя; `system` не в routing-меню). 
+- **`check_provider(X)` сначала** (+ Тестирование `DNS → Тестирование`). 
+- **`explicit` подтверждение; красное предупреждение; nothing applied по умолчанию; `apply_all=false`; не route-all; `system_dns_changed=true`.** 
+- **no silent fallback / custom→system / no silent downgrade**; **`nfqws2 system DNS not changed`.** 
+- **`system_dns_now` + `message` «системный DNS изменён + на что (имя + IP)» + `verified_x`.** 
+- **`_run_ok` + verify `nameserver==X`/`upstream==X`/app→X + app-resolve + stub `127.0.0.53`.** 
+- **systemd-resolved/nmcli-путь:** `resolvectl dns/domain`, `DNS=X`, `~.`, `ignore-auto-dns`, `DNSStubListener`, **`FallbackDNS=` (no silent)**, `nmcli con mod/up/reload`, `reload`, stub `127.0.0.53`, **symlink-safe**; **NetworkManager**; **ifupdown** `nameserver X`+`dns-nameservers X`; plain; dhcpcd/netplan/resolvconf. 
+- **Backup ДО изменения** (`/var/lib/linfix/backups/system-dns-x`, `resolv.conf`, `stub-resolv.conf`, `resolved.conf`, `interfaces`, snapshot; `/tmp/stage5-backup`) + **Restore on error** + **rollback-кнопка**; **«нечего/невозможно откатить» в окне**. `system_dns_changed` honest. 
+- **no raw DNS/secrets; no arbitrary shell; nothing applied silently.** 
+
+### «Очистить логи»
+**только TgWsProxy `proxy.log` + `.1`**, не zapret2/systemd/journal; сообщает, что удалено.
+
+---
+
+## Системные требования
+
+- **Linux**, **Python ≥ 3.10**, **GTK3** (`python3-gi`, `gir1.2-gtk-3.0`; опц. `gir1.2-ayatanaappindicator3-0.1`). 
+- **`.deb` Debian-based**; **`systemd`**, **`pkexec`**, **`nftables`**, `curl`, `ca-certificates`, `git`, `python3-httpx`, `python3-h2`, `python3-certifi`, `python3-cryptography`, `python3`. 
+- **`nfqws2` + `zapret2`** (`/opt/zapret2`, ставится мастером; `nfqws2`, `qnum`, `fwmark`, `lua`, `nftables`; `nfqws2 system DNS not changed`). 
+- **`mdig`** (zapret2). **`nft`.** **`dig`** (когда доступен; иначе `mdig`/pure-python). **`nmcli`/`resolvectl`/`systemd-resolved`, ifupdown, `dhcpcd`, `netplan`, `resolvconf`, `NetworkManager`** — опц. под DNS-manager. **root/`pkexec`.** 
+
+---
+
+## Безопасность (инварианты)
+
+**nothing applied by default; `apply_all=false`; `scope=zapret_only`; `nfqws2 system DNS not changed`; `nfqws2_changed`/`system_dns_changed`/`nftables_changed`/`mdig_changed` honest; `explicit_confirm`; backup + rollback; no silent system-DNS fallback / custom→system / no silent downgrade; no raw DNS saved; no secrets; no arbitrary shell; `system_dns_changed` vs `nfqws2_changed`.** app→X (system DNS) отдельно и явно. 
+
+---
+
+## Сборка `.deb`
 
 ```bash
-sudo scripts/apply-cf-profile.sh
+sh packaging/build_deb.sh        # -> dist/linfix_1.0.15_all.deb
 ```
 
-Скрипт делает бэкап конфига, создаёт hostlist CF-хостов, добавляет профиль
-и проверяет H2 запросом на 256 КБ. Подробности:
-[docs/SOLUTION-MEDIA-THROUGH-CF-2026-11-22.md](docs/SOLUTION-MEDIA-THROUGH-CF-2026-11-22.md).
+## CLI
 
-### Подбор стратегии: подбор → проверка → применение
-
-В «Диагностике» подбор теперь идёт в три шага, и каждый честно говорит,
-что он делает:
-
-1. **«Подобрать стратегию»** — `blockcheck2` перебирает варианты. Сбор
-   идёт потоком: даже если прогон не завершился, найденное сохраняется.
-2. **«Проверить найденное»** — каждый кандидат применяется к zapret,
-   проверяется телом 256 КБ и откатывается. Так отсеиваются варианты,
-   которые открывают заголовки, но ломают медиа (классика — `tcpseg`).
-3. **«Применить выбранную»** — стратегия из выбранной строки остаётся в конфиге,
-   прежний сохраняется в `config.bak-linfix-apply`. Откат — вернуть файл
-   и перезапустить zapret.
-
-Найденное показывается таблицей: оценка, результат проверки телом, сама
-строка стратегии. Первая строка выбрана сразу, лучшая помечена ★. Любую
-строку можно скопировать целиком кнопкой **«Копировать стратегию»** — в
-таблице она обрезана.
-
-Почему проверка обязательна: одноразовый GET в `blockcheck2` означает лишь
-«соединение открылось». Проверено на живом примере — наш рабочий
-`fake + multidisorder` даёт **2/2** по телу, а `multisplit:pos=2` и
-`tcpseg:pos=0,1` из подбора — **0/2**. Именно поэтому `tcpseg` когда-то
-попадал в «рабочие», а медиа в Telegram не грузилось.
-
-### Интерфейс
-
-Заголовки разделов и карточек выделены жирным — структура читается без
-вчитывания. В «Списках» таблица показывает первые 100 доменов (их бывает
-под 30 тысяч), но поле фильтра ищет по всему списку. В «Логах» есть кнопка
-**«Копировать»**: в буфер попадает то, что видно на экране, с учётом фильтра.
-
-### Проверка обновлений zapret2 и TgWsProxy
-
-На экране **«Статус»** есть кнопка **«Проверить обновления»**. Если вышло
-новое, сверху появляется плашка с версиями и кнопками установки. Проверка
-идёт при открытии «Статуса» и по кнопке, без лимита GitHub API: версии и
-sha256 берутся с обычных страниц релизов, а не из `api.github.com`
-(анонимный API разрешает только 60 запросов в час на IP).
-
-Обновление **zapret2** берётся из релизного архива upstream (в git-архиве
-бинарников нет — там только `binaries/readme.txt`). Профили защищены:
-перед установкой `config` и списки (`linfix-cf-hosts.txt`,
-`zapret-hosts-rut.txt`) сохраняются в `/var/lib/linfix/zapret-profile`,
-после установки возвращаются на место. На время замены бинарников zapret
-останавливается и затем поднимается. Если восстановление не удалось — об
-этом будет явное сообщение, а бэкап останется на диске.
-
-Обновление **TgWsProxy** ставит новый бинарник и сразу перезапускает
-службу, иначе работал бы старый процесс.
-
-Из терминала:
-
-```bash
-linfix updates              # только проверить
-linfix updates --install    # проверить и установить найденное
-linfix updates --json       # машинный вывод
-```
-
-### Профиль для своего списка доменов
-
-Если путь к hostlist указан в конфиге zapret «голым» (без `--hostlist=`),
-правило применяется ко всему TLS, а не к своему списку. Плюс `tcpseg` не
-лечит SNI-блокировку: он режет поток, но не подменяет `ClientHello`.
-
-```bash
-sudo scripts/scope-tls-profile.sh            # по умолчанию zapret-hosts-rut.txt
-sudo scripts/scope-tls-profile.sh path/to/list.txt
-```
-
-Скрипт привязывает профиль к `--hostlist=`, ставит рабочую стратегию
-`fake + multidisorder`, перезапускает zapret, проверяет TLS по доменам
-списка и откатывается при ошибке. Список остаётся отдельным по назначению:
-чтобы «спрятать» новый сайт за CF, достаточно дописать домен в файл.
-
-### Firefox/Waterfox не открывает сайт, а Chromium открывает
-
-Причина — **Encrypted Client Hello (ECH)**. Cloudflare отдаёт ECH в
-HTTPS-записи DNS, и Gecko (движок Firefox и Waterfox) пытается им
-воспользоваться. Провайдерский DPI такое соединение не пропускает:
-TCP-сессия устанавливается, но ClientHello висит в очереди отправки.
-Chromium-браузеры ECH не используют, поэтому у них всё открывается.
-
-Проверить, замешан ли ECH:
-
-```bash
-dig +short HTTPS rutracker.org | grep -o 'ech=[^ ]*'
-```
-
-Если `ech=` есть — выключите ECH в браузере. В `about:config`:
-
-```text
-network.dns.echconfig.enabled = false
-network.dns.http3_echconfig.enabled = false
-network.dns.native_https_query = false
-```
-
-Для Waterfox то же самое — движок тот же. Файл `user.js` в профиле тоже
-подходит:
-
-```javascript
-user_pref("network.dns.echconfig.enabled", false);
-user_pref("network.dns.http3_echconfig.enabled", false);
-user_pref("network.dns.native_https_query", false);
-```
-
-Подробный разбор с экспериментами и проверкой через сокеты —
-в [docs/ECH-BROWSER-ISSUE.md](docs/ECH-BROWSER-ISSUE.md).
-
-### После VPN-клиента с kill-switch (qeli)
-
-Некоторые VPN-клиенты (например, `qeli`) при подключении ставят в систему
-маршруты-заглушки IPv6 — `blackhole ::/1`, `8000::/1`, `2000::/4`,
-`3000::/4`, `fc00::/7`. Если клиент закрыть не штатно (просто закрыть
-терминал), маршруты остаются: весь IPv6 молча уходит в никуда, браузер
-ждёт таймаут на AAAA-записи и только потом переходит на IPv4. Сайты при
-этом «не открываются», хотя `curl -4` работает.
-
-```bash
-sudo /usr/share/linfix/scripts/blackhole-cleanup.sh
-linfix net show            # посмотреть, что висит
-sudo linfix net cleanup    # убрать
-```
-
-**Где это видно в панели.** На «Статусе» появляется красная плашка с
-кнопкой «Убрать заглушки»; в «Диагностике» — строка `IPv6-заглушки / WARN` и
-строка `Guard` с временем обнаружения. Guard проверяет заглушки **сам**,
-каждую минуту: пока они есть, любые сетевые замеры врут.
-
-Если VPN ещё работает, это **не висячие заглушки**: маршруты нужны клиенту
-для kill-switch. Панель и guard в этом случае не показывают тревогу и не
-предлагают удаление — только `PASS` с пометкой «VPN активен».
-
-Скрипт снимает только маршруты qeli и только если клиент уже не запущен.
-`linfix doctor` показывает такую ситуацию строкой **IPv6-заглушки** —
-`WARN` с количеством найденных маршрутов и подсказкой.
-
-### Кодировка списка доменов
-
-В репозитории TgWsProxy домены лежат не открытым текстом, а «кодами»:
-`.com`-строка сдвигается по буквам на число букв в имени и меняет TLD на
-`.co.uk` (`virkgj.com` → `pclead.co.uk`). LinFix декодирует их тем же
-алгоритмом, что и сам прокси.
-
-```bash
-linfix domains decode virkgj.com          # что это за домен
-linfix domains decode --json khgrre.com   # машинный вывод
-scripts/decode-cf-domains.py --upstream   # скачать и раскодировать список
-```
-
-Подробное описание алгоритма — в `scripts/decode-cf-domains.py`.
-
-### Проверка профиля CF
-
-Если медиа не грузится, а текст работает, проверьте профиль:
-
-```bash
-linfix domains profile
-```
-
-Команда делает TLS-хендшейк и HTTP/2 POST телом 256 КБ. Профиль `tcpseg`
-открывает домен, но валит передачу тела — тогда команда так и скажет.
-В панели то же самое — кнопка **«Проверить профиль CF»** в разделе «Домены».
-
-### Свой Cloudflare Worker
-
-Если публичные CF-воркеры недоступны или медленные, можно поднять свой —
-медиа пойдёт потоком через WebSocket:
-
-```bash
-linfix tgws config --worker-domain <домен>.workers.dev
-```
-
-Код Worker'а и инструкция: [deploy/cf-worker](deploy/cf-worker).
-
-```bash
-linfix guard status   # включён ли и когда срабатывал
-linfix guard check    # проверить сейчас
-linfix guard on|off   # переключить
-```
-
-В панели — **Настройки → Guard**. Подробности: [docs/GUARD.md](docs/GUARD.md).
-
-## Установка
-
-### Из .deb
-
-```bash
-sudo apt install ./dist/linfix_0.7.17_all.deb
-```
-
-Packaged artifact in repo: `dist/linfix_0.7.17_all.deb`. Release assets are attached to `v0.7.17`.
-
-Затем запустите **LinFix** из меню (или `linfix-gui`), откройте
-**«Мастер настройки»** и нажимайте «Далее».
-
-Зависимости ставятся через apt: `python3-gi`, `gir1.2-gtk-3.0`, `nftables`,
-`curl`, `ca-certificates`, `git`, `pkexec`, `systemd`.
-
-### Из исходников
-
-```bash
-git clone https://github.com/smartor777-sketch/LinFix.git
-cd LinFix
-make test     # 576 tests
-make gui      # запуск панели без установки
-make deb      # → dist/linfix_<version>_all.deb
-```
-
-## Два режима TgWsProxy
-
-TgWsProxy существует в двух видах, и LinFix поддерживает оба:
-
-| | `tray` | `cli` |
-|---|---|---|
-| X11 / `DISPLAY` | нужен | **не нужен** |
-| Иконка в трее | есть | нет |
-| Для чего | десктоп | сервер, SSH, headless |
-
-Переключение — в **«Настройки → Режим TgWsProxy»** или из терминала:
-
-```bash
-linfix tgws config --mode cli
-linfix tgws restart
-```
-
-Порт, secret, `tg://`-ссылка и ротация лога общие для обоих режимов — они
-хранятся в `~/.config/TgWsProxy/config.json`. Если `DISPLAY` недоступен,
-LinFix сам выбирает `cli`.
-
-## CLI (второй интерфейс)
-
-Вся функциональность панели доступна и из терминала — удобно для серверов
-и скриптов:
-
-```bash
-linfix status                  # сводка по компонентам
-linfix doctor                  # полная диагностика (+ --json)
-linfix domains update          # CF-домены → hostlist → рестарт
-linfix tgws install            # TgWsProxy из GitHub (SHA256)
-linfix tgws config --mode cli  # headless-режим
-linfix tgws link               # tg://proxy-ссылка
-linfix logs                    # журналы служб
-linfix setup                   # мастер настройки в терминале
-linfix updates                 # проверить обновления zapret2/TgWsProxy
-linfix updates --install       # проверить и установить найденное
-linfix net show                # висячие IPv6-заглушки (после VPN)
-sudo linfix net cleanup        # убрать их
-```
-
-Привилегированные операции идут через `linfix-helper` — отдельный бинарник
-с белым списком действий, вызываемый через pkexec и polkit-policy.
-
-## Подбор стратегии: как ускоряли
-
-Подбор через `blockcheck2` изначально шёл 25 минут на одном домене и
-**не давал результата** — упирался в таймаут, а найденное терялось вместе с
-выводом. Что поменяли:
-
-| Что | Было | Стало |
-|---|---|---|
-| Отсев семейств | всё подряд | 17 заведомо неприменимых отключены |
-| Сбор результата | после завершения | потоком, по мере появления |
-| Уровень скана | `quick` | `veryquick` |
-| Время | 25 мин, 0 стратегий | ~2–3 мин, 8–10 кандидатов |
-| Проверка | одноразовый GET | тело 256 КБ с применением |
-
-Конкретика и обоснования — в [docs/SPEEDUP-SCAN.md](docs/SPEEDUP-SCAN.md).
-Отсевом управляет `[blockcheck] fast`, уровнем и временем —
-`[blockcheck] level` и `[blockcheck] timeout`.
-
-## YouTube через zapret
-
-На части провайдеров общий профиль `multisplit` открывает `google.com`, но не
-`youtube.com` и `youtubei.googleapis.com`. Для таких случаев есть два
-отдельных профиля (Linux-аналог пресетов из Flowseal zapret-discord-youtube):
-
-- **ALT9** (рекомендуемый) — `hostfakesplit` + `tcp_ts`, фейковый хост
-  `www.google.com`. ТСПУ видит фейк, настоящий SNI доходит до Google.
-- **ALT11** (резерв) — `fake` с готовым ClientHello `www.google.com` плюс
-  `multisplit:seqovl=681` (дословно из `general (ALT11).bat` Flowseal).
-  Другой механизм, если ТСПУ научится ломать `hostfakesplit`. Для
-  `googlevideo.com` добавляется компаньон ALT9: на этом провайдере чистый
-  ALT11 ломает локальный GGC, а с компаньоном видео работает. По замерам
-  оба профиля работают одинаково быстро.
-
-Переключатель находится в «Настройки → Профиль YouTube»: выберите ALT9,
-ALT11 или «Выключен» и нажмите «Применить YouTube». То же самое из CLI:
-
-```bash
-linfix youtube status  # выбранный профиль, конфиг, состояние zapret2
-linfix youtube check   # реальная проверка видеопотока (128 КБ)
-linfix youtube test    # сравнить ALT9/ALT11 реальным видео
-linfix youtube test --apply-best  # оставить лучший профиль
-linfix youtube alt9    # hostfakesplit + ts (рекомендуется)
-linfix youtube alt11   # fake + multisplit (резерв)
-linfix youtube off     # убрать правило из конфига
-```
-
-Список YouTube-доменов вшит в правило через `--hostlist-domains`, отдельный
-файл в `ipset` не нужен. Выбранный профиль пишется в
-`/var/lib/linfix/youtube-profile` и переживает переустановку LinFix:
-`postinst`.deb и helper возвращают правило после обновления или
-переустановки zapret2. По умолчанию конфиг zapret не меняется.
-
-## Логи и их размер
-
-- `~/.config/TgWsProxy/proxy.log` — ротация **5 МБ + 1 бэкап** (≈10 МБ).
-  Меняется в «Настройки → Размер лога, МБ» или
-  `linfix tgws config --log-max-mb 10`.
-- «Настройки → Очистить логи» удаляет `proxy.log` и его бэкап.
-- `journalctl` ограничен системно (`SystemMaxUse`, по умолчанию 500 МБ).
-
-## Кириллица в пути
-
-Клонируйте в путь без не-ASCII символов: `~/LinFix`, а не `~/Документы/LinFix`.
-`pkexec` на части polkit-сборок падает на не-ASCII аргументах
-(`g_variant_new_string: assertion 'g_utf8_validate' failed`), из-за чего
-привилегированные действия не запускаются.
-
-LinFix умеет обходить это (создаёт ASCII-обёртку во `/tmp`), но лучше просто
-не создавать проблему — в ASCII-пути работает обычная ветка через `PYTHONPATH`.
-
-## Безопасность
-
-- Скачивание только по HTTPS; бинарник TgWsProxy — с проверкой SHA256.
-- Список действий helper'а фиксирован, пути канонизируются и проверяются.
-- Конфиг TgWsProxy пишется с правами `0600`, изменения — с бэкапом.
-- В hostlist пишется помеченный блок; при неудачном рестарте — откат.
-
-## Структура
-
-```
-src/linfix/            api.py, cli.py, helper.py, tgws.py, zapret.py, …
-src/linfix/gtk/        GTK3-панель: окно, экраны, трей
-packaging/debian/      control, обёртки, postinst/prerm, сборка .deb
-data/                  polkit policy, systemd user-юниты, иконки
-tests/                 231 unit-тест (stdlib unittest)
-```
+`linfix status|doctor|domains|tgws|logs|updates|update|setup|net|youtube|guard|profile|uninstall`; `linfix-gui`; `linfix-helper`; `linfix-mdig-wrapper`.
 
 ## Лицензия
 
-MIT
+MIT.
