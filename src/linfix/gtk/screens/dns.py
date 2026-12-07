@@ -895,71 +895,8 @@ def _dump_payload(payload: dict) -> str:
         return repr(payload)[:6000]
 
 
-def _format_nfqws2_mdig_dry_run(payload: dict) -> str:
-    intercept = payload.get("80_dns_intercept") or {}
-    udp = payload.get("udp53") or {}
-    smoke = payload.get("nfqws2_mdig_smoke") or {}
-    mdig_system = payload.get("mdig_system_smoke") or {}
-    baseline = payload.get("nfqws2_baseline_dry_run") or {}
-    custom = payload.get("mdig_custom_dry_run") or {}
-    lines = [
-        _("nfqws2 + mdig safe dry-run: ok={ok}").format(ok=payload.get("ok")),
-        _("dry_run=true; nfqws2_changed=false; mdig_changed=false; system_dns_changed=false; tgwsproxy_changed=false; apply_all=false; scope=zapret_only; no silent system-DNS fallback"),
-        _("nfqws2={nfqws2}; mdig={mdig}; qnum={qnum}; nfqws2_restart=false; raw_dns_saved=false").format(
-            nfqws2=payload.get("nfqws2"), mdig=payload.get("mdig"), qnum=payload.get("qnum")),
-        _("nfqws2 --dry-run baseline ok={ok}").format(ok=baseline.get("ok")),
-        _("nfqws2 + mdig smoke ok={ok}").format(ok=smoke.get("ok")),
-        _("mdig system smoke ok={ok}; ipv4={v4}; ipv6={v6}").format(ok=mdig_system.get("ok"), v4=len(mdig_system.get("ipv4") or []), v6=len(mdig_system.get("ipv6") or [])),
-        _("mdig_custom_dry_run attempted={attempted}; ok={ok}").format(attempted=custom.get("attempted"), ok=custom.get("ok")),
-        _("80-dns-intercept active={active}; example={example}; udp_sport_53={udp}; nftables_changed=false").format(
-            active=intercept.get("script_active_in_custom_d"), example=intercept.get("script_example_available"), udp=intercept.get("udp_sport_53_rules")),
-        _("UDP53: {d}").format(d=udp.get("dns_extraction")),
-        _("nfqws2 DNS: {dns}").format(dns=payload.get("nfqws2_dns")),
-    ]
-    return "\n".join(str(line) for line in lines)
 
 
-def _format_nfqws2_mdig_apply_dry_apply(payload: dict) -> str:
-    lines = [
-        _("nfqws2 + mdig dry-apply: ok={ok}").format(ok=payload.get("ok")),
-        _("NO system change; nothing_applied=true; nfqws2_changed=false; no root; no restart; no nftables; apply_all=false; scope=zapret_only"),
-        _("readiness dry={a}; real={b}; dry-run={c}; backup={d}; temp={e}").format(a=payload.get("readiness_ok_for_dry_apply"), b=payload.get("readiness_ok_for_real_apply"), c=payload.get("dry_run_ok"), d=payload.get("backup_prep_ok"), e=payload.get("temp_candidate_ok")),
-        _("mdig={mode}; ipv4={v4}; ipv6={v6}").format(mode=payload.get("mdig_dns_mode"), v4=payload.get("ipv4_count"), v6=payload.get("ipv6_count")),
-        _("would_write={w}; would_restart={r}; would_change_nftables={n}; would_enable_80_dns_intercept={i}").format(w=payload.get("would_write"), r=payload.get("would_restart"), n=payload.get("would_change_nftables"), i=payload.get("would_enable_80_dns_intercept")),
-        _("nfqws2={nfqws2}; mdig={mdig}; base={base}").format(nfqws2=payload.get("nfqws2"), mdig=payload.get("mdig"), base=payload.get("nfqws2_base")),
-    ]
-    return "\n".join(str(line) for line in lines)
-
-
-def _format_nfqws2_mdig_apply_readiness(payload: dict) -> str:
-    blockers = payload.get("blockers") or []
-    warnings = payload.get("warnings") or []
-    apply = payload.get("nfqws2_mdig_apply") or {}
-    lines = [
-        _("nfqws2 + mdig readiness: ok={ok}").format(ok=payload.get("ok")),
-        _("READ-ONLY; nothing_applied=true; nfqws2_changed=false; no restart; no apply_all; scope=zapret_only"),
-        _("nfqws2={nfqws2}; mdig={mdig}; base={base}; qnum={qnum}").format(nfqws2=payload.get("nfqws2"), mdig=payload.get("mdig"), base=payload.get("nfqws2_base"), qnum=payload.get("qnum")),
-        _("service={s}; active={a}; root={r}; helper_required={h}").format(s=payload.get("service"), a=payload.get("service_active_before"), r=payload.get("root"), h=payload.get("helper_required")),
-        _("dry-run={d}; backup={b}").format(d=(payload.get("nfqws2_mdig_dry_run") or {}).get("ok"), b=(payload.get("backup_prep") or {}).get("ok")),
-        _("apply not_executed={n}; not_gtk_wired={g}; nfqws2_changed=true only after real `nfqws2_mdig_apply` success + rollback").format(n=apply.get("not_executed"), g=apply.get("not_gtk_wired")),
-        _("blockers={blockers}; warnings={warnings}").format(blockers=blockers or [], warnings=warnings or []),
-    ]
-    return "\n".join(str(line) for line in lines)
-
-
-def _format_nfqws2_mdig_backup_preview(payload: dict) -> str:
-    intercept = payload.get("80_dns_intercept") or {}
-    lines = [
-        _("nfqws2 + mdig backup preview: ok={ok}").format(ok=payload.get("ok")),
-        _("READ-ONLY; nothing_applied=true; nfqws2_changed=false; mdig_changed=false; system_dns_changed=false; nftables_changed=false; nfqws2_restart=false; apply_all=false; scope=zapret_only"),
-        _("nfqws2={nfqws2}; mdig={mdig}; qnum={qnum}").format(nfqws2=payload.get("nfqws2"), mdig=payload.get("mdig"), qnum=payload.get("qnum")),
-        _("nfqws2 --dry-run ok={ok}").format(ok=(payload.get("nfqws2_dry_run") or {}).get("ok")),
-        _("80-dns-intercept active={active}; example={example}; udp_sport_53={udp}").format(active=intercept.get("script_active_in_custom_d"), example=intercept.get("script_example_available"), udp=intercept.get("udp_sport_53_rules")),
-        _("backup_dir={dir}").format(dir=payload.get("backup_dir")),
-        _("backup targets={n}; rollback={r}; apply_gates={g}").format(n=len(payload.get("backup_targets") or []), r=len(payload.get("rollback_plan") or []), g=len(payload.get("apply_gates") or [])),
-        _("no silent system-DNS fallback; no secrets; kws2/kws4/TgWsProxy excluded"),
-    ]
-    return "\n".join(str(line) for line in lines)
 
 
 def _markdown_to_pango(text: str) -> str:
