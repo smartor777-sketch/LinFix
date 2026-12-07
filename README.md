@@ -50,11 +50,23 @@ linfix --version  # -> linfix (текущая версия)
 
 ### Диагностика
 
+**Диагностика TgWsProxy**
+
 [![Диагностика](docs/screenshots/doctor.png)](docs/screenshots/doctor.png)
+
+**Подбор стратегий (desync)**
+
+[![Диагностика — Подбор стратегий](docs/screenshots/doctor-strategy.png)](docs/screenshots/doctor-strategy.png)
 
 ### TgWsProxy
 
+**Ротация**
+
 [![TgWsProxy](docs/screenshots/domains.png)](docs/screenshots/domains.png)
+
+**Запомнить CF домен**
+
+[![TgWsProxy — Запомнить CF домен](docs/screenshots/domains-memory.png)](docs/screenshots/domains-memory.png)
 
 ### Zapret
 
@@ -62,7 +74,13 @@ linfix --version  # -> linfix (текущая версия)
 
 ### DNS
 
+**Тестирование**
+
 [![DNS](docs/screenshots/dns.png)](docs/screenshots/dns.png)
+
+**Custom DNS routing**
+
+[![DNS — Custom DNS routing](docs/screenshots/dns-routing.png)](docs/screenshots/dns-routing.png)
 
 ### Сайты
 
