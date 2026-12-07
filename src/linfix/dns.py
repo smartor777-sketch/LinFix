@@ -370,12 +370,18 @@ def check_provider(
             raise ValueError("system DNS provider поддерживается только protocol=plain в prototype")
         started = time.monotonic()
         addresses = system_resolve_hostname(test_domain)
+        snap = system_dns_snapshot()
+        snap_mgr = snap.get("manager", {}) or {}
+        sys_servers = snap.get("nameservers") or []
         return {
             "ok": bool(addresses),
             "provider": provider_id,
             "dns_protocol": protocol,
             "tested_domain": test_domain,
             "dns_server": "system DNS",
+            "system_dns_provider": snap_mgr.get("mechanism", "unknown"),
+            "system_dns_server_ip": list(sys_servers),
+            "system_dns_resolved_upstream": (snap.get("resolved_dns", "") or "").strip().replace("\n", "; ") or None,
             # canonical stage-1 output name; `dns_server` kept for compatibility
             "tested_dns_server": "system DNS",
             "endpoint": "system",
