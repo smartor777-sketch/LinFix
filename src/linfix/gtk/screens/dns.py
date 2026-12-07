@@ -664,7 +664,12 @@ class DnsScreen:
             )
             return
 
-        raw = self.custom_entry.get_text()
+        raw = ""
+        # читаем custom-поле подраздела Custom DNS routing (между dropdown и Save)
+        if hasattr(self, "routing_custom_entry"):
+            raw = self.routing_custom_entry.get_text().strip()
+        if not raw:
+            raw = self.custom_entry.get_text()
         try:
             servers = dns.parse_servers(raw.replace("\n", " "))
         except ValueError as exc:
