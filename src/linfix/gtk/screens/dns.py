@@ -76,7 +76,9 @@ class DnsScreen:
         common.pack(self.testing_box, self.provider_combo)
 
         self.provider_info = common.label("", wrap=True)
+        self.system_dns_info = common.label("", wrap=True)
         common.pack(self.testing_box, self.provider_info)
+        common.pack(self.testing_box, self.system_dns_info)
 
         self.custom_entry = common.entry()
         self.custom_entry.set_placeholder_text(_("DNS-серверы IPv4/IPv6 через пробел/запятую/новую строку"))
@@ -560,6 +562,25 @@ class DnsScreen:
             self._refresh_saved_custom_info(is_custom)
         self._update_custom_sensitivity()
 
+    def _refresh_system_dns_info(self) -> None:
+        """Показать текущий системный DNS-провайдер + его IP + характеристики (read-only, no secrets)."""
+        if not hasattr(self, "system_dns_info"):
+            return
+        try:
+            snap = dns.system_dns_snapshot()
+            mgr = snap.get("manager", {}) or {}
+            servers = snap.get("nameservers") or []
+            resolved_dns = snap.get("resolved_dns", "") or ""
+            lines = [
+                _("Текущий системный DNS-провайдер: ") + str(mgr.get("mechanism", "?")),
+                _("Системный DNS IP (nameserver): ") + (", ".join(servers) if servers else _("(явно не задан)")),
+                _("resolvectl/resolved: ") + (resolved_dns.strip().replace("\n", "; ") or "—"),
+                _("`nfqws2 system DNS not changed`; read-only; no silent fallback."),
+            ]
+            self.system_dns_info.set_text("\n".join(lines))
+        except Exception as exc:
+            self.system_dns_info.set_text(_("Не удалось прочитать системный DNS: {err}").format(err=exc))
+
     def _update_custom_sensitivity(self) -> None:
         provider_id = self.provider_combo.get_active_id() or dns.SYSTEM_PROVIDER
         self.custom_entry.set_sensitive(provider_id == dns.CUSTOM_PROVIDER)
@@ -568,6 +589,7 @@ class DnsScreen:
         if provider is None:
             if provider_id == dns.SYSTEM_PROVIDER:
                 self.provider_info.set_text(_("Использовать текущий системный DNS без изменений."))
+                self._refresh_system_dns_info()
             elif provider_id == dns.CUSTOM_PROVIDER:
                 self.provider_info.set_text(_("Введите DNS-сервер(ы) IPv4/IPv6. Не используется raw-вывод/сохранение системного resolver."))
             else:
@@ -583,6 +605,7 @@ class DnsScreen:
                 notes=provider.notes,
             )
         )
+        self._refresh_system_dns_info()
 
     def on_shown(self) -> None:
         self.load()

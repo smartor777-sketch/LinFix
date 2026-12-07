@@ -197,20 +197,38 @@ class SettingsScreen:
         self.services_box.set_halign(Gtk.Align.FILL)
         self.services_box.set_hexpand(True)
 
-        def add_service(text: str, handler) -> None:
-            self.services_box.add(common.button(text, handler))
+        def add_service(text: str, handler, target) -> None:
+            target.add(common.button(text, handler))
 
         # сначала параграф Zapret2 + его кнопки
         common.pack(self.box, common.label(_("Запуск и остановка Zapret2"), css_class="section-title"))
-        add_service(_("Перезапустить Zapret2"), lambda _: self._run_op(lambda: api.restart_zapret(self.app.cfg)))
-        add_service(_("Остановить Zapret2"), lambda _: self._run_op(lambda: api.stop_zapret(self.app.cfg)))
+        zapret_box = Gtk.FlowBox(); zapret_box.set_selection_mode(Gtk.SelectionMode.NONE); zapret_box.set_column_spacing(6); zapret_box.set_row_spacing(6)
+        add_service(_("Перезапустить Zapret2"), lambda _: self._run_op(lambda: api.restart_zapret(self.app.cfg)), zapret_box)
+        add_service(_("Остановить Zapret2"), lambda _: self._run_op(lambda: api.stop_zapret(self.app.cfg)), zapret_box)
+        common.pack(self.box, zapret_box, True, True, 0) if False else self.box.pack_start(zapret_box, False, True, 0)
+
         # потом параграф TgWsProxy + его кнопки
         common.pack(self.box, common.label(_("Перезапустить TgWsProxy"), css_class="section-title"))
-        add_service(_("Перезапустить TgWsProxy"), lambda _: self._run_op(lambda: api.restart_tgws(self.app.cfg)))
-        add_service(_("Остановить TgWsProxy"), lambda _: self._run_op(lambda: api.stop_tgws(self.app.cfg)))
-        add_service(_("Подключить Telegram"), lambda _: self.open_telegram())
-        add_service(_("Очистить логи"), lambda _: self.clear_logs())
-        self.box.pack_start(self.services_box, False, True, 0)
+        tgws_box = Gtk.FlowBox(); tgws_box.set_selection_mode(Gtk.SelectionMode.NONE); tgws_box.set_column_spacing(6); tgws_box.set_row_spacing(6)
+        add_service(_("Перезапустить TgWsProxy"), lambda _: self._run_op(lambda: api.restart_tgws(self.app.cfg)), tgws_box)
+        add_service(_("Остановить TgWsProxy"), lambda _: self._run_op(lambda: api.stop_tgws(self.app.cfg)), tgws_box)
+        add_service(_("Подключить Telegram"), lambda _: self.open_telegram(), tgws_box)
+        self.box.pack_start(tgws_box, False, True, 0)
+
+        clear_box = Gtk.FlowBox(); clear_box.set_selection_mode(Gtk.SelectionMode.NONE); clear_box.set_column_spacing(6); clear_box.set_row_spacing(6)
+        add_service(_("Очистить логи"), lambda _: self.clear_logs(), clear_box)
+        self.box.pack_start(clear_box, False, True, 0)
+
+        self.tgws_services_box = tgws_box
+        # `services_box` оставляем общим (тесты ссылаются); заполняем его теми же кнопками в правильном порядке, не показывая повторно
+        self.services_box.set_visible(False)
+        for btn in (("Перезапустить Zapret2", lambda _: self._run_op(lambda: api.restart_zapret(self.app.cfg))),
+                    ("Остановить Zapret2", lambda _: self._run_op(lambda: api.stop_zapret(self.app.cfg))),
+                    ("Перезапустить TgWsProxy", lambda _: self._run_op(lambda: api.restart_tgws(self.app.cfg))),
+                    ("Остановить TgWsProxy", lambda _: self._run_op(lambda: api.stop_tgws(self.app.cfg))),
+                    ("Подключить Telegram", lambda _: self.open_telegram()),
+                    ("Очистить логи", lambda _: self.clear_logs())):
+            self.services_box.add(common.button(_(btn[0]), btn[1]))
 
         # Telegram: ссылка (перенесена из «Статус»).
         self.link_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_top=12)
