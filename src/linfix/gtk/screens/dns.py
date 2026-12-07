@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from gi.repository import Gtk, Pango
 
 from ... import api, dns
@@ -326,13 +328,20 @@ class DnsScreen:
         self.save_custom_button.set_hexpand(False)
         self.save_custom_button.set_halign(Gtk.Align.START)
         self.save_custom_button.set_size_request(-1, -1)  # compact; no full-width
+        # Save + пояснение ТОЛЬКО при выборе пользовательского DNS.
+        self.save_custom_button.set_visible(False)
         common.pack(self.routing_box, self.save_custom_button)
         self.save_custom_explain = common.label(
             _("Сохранить свой DNS: проверяет IPv4/IPv6 и что сервер реально отвечает (custom, не из списка), "
                "затем сохраняет provider=custom в LinFix-конфиг; `nfqws2 system DNS not changed`, системный DNS НЕ меняется, no silent."),
             wrap=True,
         )
+        self.save_custom_explain.set_visible(False)
         common.pack(self.routing_box, self.save_custom_explain)
+        # после проверки+сохранения: название/IP + дата/время проверки; сохраняется (LinFix-конфиг) после выхода/перезагрузки.
+        self.saved_custom_info = common.label("", wrap=True)
+        self.saved_custom_info.set_visible(False)
+        common.pack(self.routing_box, self.saved_custom_info)
 
 
 
@@ -505,8 +514,15 @@ class DnsScreen:
                 self.provider_combo.set_active_id(active)
         finally:
             self._syncing_provider = False
+        is_custom = active == dns.CUSTOM_PROVIDER
         if hasattr(self, "routing_custom_entry"):
-            self.routing_custom_entry.set_visible(active == dns.CUSTOM_PROVIDER)  # только при выборе custom
+            self.routing_custom_entry.set_visible(is_custom)  # только при выборе custom
+        if hasattr(self, "save_custom_button"):
+            self.save_custom_button.set_visible(is_custom)  # Save ТОЛЬКО при выборе custom
+        if hasattr(self, "save_custom_explain"):
+            self.save_custom_explain.set_visible(is_custom)
+        if hasattr(self, "saved_custom_info"):
+            self._refresh_saved_custom_info(is_custom)
         self._update_custom_sensitivity()
 
     def _update_custom_sensitivity(self) -> None:
@@ -720,12 +736,15 @@ class DnsScreen:
                 )
                 return
 
+            checked_at = time.strftime("%Y-%m-%d %H:%M %Z", time.localtime()).strip() or time.strftime("%Y-%m-%d %H:%M", time.localtime())
+            custom_last_check = "; ".join(servers) + " · проверено " + checked_at
             changes = {
                 "mode": "custom",
                 "provider": dns.CUSTOM_PROVIDER,
                 "custom_servers": list(servers),
                 "scope": "zapret_only",
                 "apply_all": False,
+                "custom_last_check": custom_last_check,
             }
             try:
                 code, payload = api.set_dns_config(changes)
@@ -751,6 +770,7 @@ class DnsScreen:
             except Exception:
                 pass
             common.toast(self.app, _("Свой DNS проверен и сохранён"))
+            self._set_saved_custom_info(custom_last_check)
             self.status.set_text(
                 _(
                     "Свой DNS проверен и сохранён: {servers}; system DNS/nfqws2 не менялись; apply_all=false."
@@ -766,6 +786,30 @@ class DnsScreen:
             )
 
         run_in_thread(job, on_done=done, on_error=on_error)
+
+    def _set_saved_custom_info(self, text: str) -> None:
+        if hasattr(self, "saved_custom_info"):
+            self.saved_custom_info.set_text(_("Сохранённый кастомный DNS: ") + text)
+            self.saved_custom_info.set_visible(True)
+
+    def _refresh_saved_custom_info(self, is_custom: bool) -> None:
+        saved = ""
+        try:
+            saved = (self.app.cfg.dns.custom_last_check or "").strip()
+        except Exception:
+            saved = ""
+        if not saved:
+            try:
+                saved = (self.app.cfg.dns.custom_last_check or "").strip()
+            except Exception:
+                saved = ""
+        if is_custom and saved:
+            self.saved_custom_info.set_text(_("Сохранённый кастомный DNS: ") + saved)
+            self.saved_custom_info.set_visible(True)
+        elif is_custom:
+            self.saved_custom_info.set_visible(False)
+        else:
+            self.saved_custom_info.set_visible(False)
 
     def _check_custom_dns_servers(self, servers: list[str]) -> list[tuple[str, str]]:
         """Return list of (server, error) for non-working custom DNS servers."""
@@ -809,9 +853,9 @@ class DnsScreen:
 
     def _dns_routing_text(self) -> str:
         return dns.read_help_text("dns-routing.md") or _(
-            "DNS for favorite sites (e.g. Zapret list): per-domain custom DNS. "
-            "Global DNS in system: risky. Per-app DNS: not native; namespaces/proxy. "
-            "This build: safe; nothing applied; nfqws2/system DNS not changed; apply_all=false."
+            "Custom DNS выбирает DNS-сервис; сначала проверяйте в «DNS» → «Тестирование». "
+            "`scope=zapret_only`, `nfqws2 system DNS not changed`, `apply_all=false`, no silent. "
+            "Сменить системный DNS → X отдельно с явным подтверждением (`system_dns_changed`), backup/rollback."
         )
 
     def _show_routing_info(self, _button=None) -> None:

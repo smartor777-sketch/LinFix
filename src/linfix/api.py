@@ -443,7 +443,7 @@ def set_dns_config(changes: dict[str, object]) -> tuple[int, dict[str, object]]:
 
     problems: list[str] = []
     for key, value in changes.items():
-        if key not in {"mode", "provider", "custom_servers", "scope", "apply_all"}:
+        if key not in {"mode", "provider", "custom_servers", "scope", "apply_all", "custom_last_check"}:
             problems.append(f"неизвестный ключ DNS {key}")
             continue
         if isinstance(value, list):

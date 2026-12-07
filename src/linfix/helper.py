@@ -382,7 +382,7 @@ def action_config_guard_watchdog(args: argparse.Namespace) -> tuple[int, dict[st
 def action_config_dns(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
     key = (args.key or "").strip()
     value = (args.value or "").strip()
-    if key not in {"mode", "provider", "custom_servers", "scope", "apply_all"}:
+    if key not in {"mode", "provider", "custom_servers", "scope", "apply_all", "custom_last_check"}:
         raise HelperError(f"config.dns: неподдерживаемый ключ {key!r}")
     if key == "mode" and value not in dns_mod.DNS_MODES:
         raise HelperError("config.dns: mode должен быть system|custom")
@@ -401,7 +401,7 @@ def action_config_dns(args: argparse.Namespace) -> tuple[int, dict[str, object]]
     target = validate_path(args.config or str(DEFAULT_CONFIG_PATH), must_exist=False)
     existed = target.exists()
     text = target.read_text(encoding="utf-8", errors="replace") if existed else ""
-    new_text = dns_mod.set_dns_setting(text, key, value if key == "custom_servers" else json.dumps(value) if key in {"mode", "provider", "scope"} else value)
+    new_text = dns_mod.set_dns_setting(text, key, value if key == "custom_servers" else json.dumps(value) if key in {"mode", "provider", "scope", "custom_last_check"} else value)
     meta = _apply_guard_text(target, new_text, existed)
     if meta["changed"]:
         try:

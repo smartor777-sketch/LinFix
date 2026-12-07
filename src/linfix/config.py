@@ -72,7 +72,7 @@ class DnsConfig:
     custom_servers: tuple[str, ...] = ()
     scope: str = "zapret_only"  # safe Zapret-only scope: only LinFix checks for Zapret domains
     apply_all: bool = False  # reserved; this scope does not change system DNS or nfqws2
-
+    custom_last_check: str = ""  # persisted note: saved custom DNS name/IP + date/time it was checked
 
 @dataclass(frozen=True)
 class BlockcheckConfig:
@@ -368,6 +368,7 @@ def load_config(path: str | Path | None = None) -> Config:
         custom_servers=_custom_servers(dns_raw, dns_defaults.custom_servers, warnings),
         scope=_get_typed(dns_raw, "dns", "scope", dns_defaults.scope, warnings),
         apply_all=_get_typed(dns_raw, "dns", "apply_all", dns_defaults.apply_all, warnings),
+        custom_last_check=_get_typed(dns_raw, "dns", "custom_last_check", dns_defaults.custom_last_check, warnings),
     )
     raw_domains = blockcheck_raw.get("domains")
     blockcheck_domains = blockcheck_defaults.domains
