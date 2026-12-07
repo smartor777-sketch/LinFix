@@ -36,6 +36,52 @@ linfix --version  # -> linfix (текущая версия)
 
 ---
 
+## Скриншоты
+
+Актуальные скриншоты разделов (v1.0.15). Нажмите на изображение, чтобы открыть его в полном размере. Значения секретов прокси на скриншотах скрыты.
+
+### Статус
+
+[![Статус](docs/screenshots/status.png)](docs/screenshots/status.png)
+
+### Мастер настройки
+
+[![Мастер настройки](docs/screenshots/setup.png)](docs/screenshots/setup.png)
+
+### Диагностика
+
+[![Диагностика](docs/screenshots/doctor.png)](docs/screenshots/doctor.png)
+
+### TgWsProxy
+
+[![TgWsProxy](docs/screenshots/domains.png)](docs/screenshots/domains.png)
+
+### Zapret
+
+[![Zapret](docs/screenshots/hostlist.png)](docs/screenshots/hostlist.png)
+
+### DNS
+
+[![DNS](docs/screenshots/dns.png)](docs/screenshots/dns.png)
+
+### Сайты
+
+[![Сайты](docs/screenshots/sitecheck.png)](docs/screenshots/sitecheck.png)
+
+### Настройки
+
+[![Настройки](docs/screenshots/settings.png)](docs/screenshots/settings.png)
+
+### Логи
+
+[![Логи](docs/screenshots/logs.png)](docs/screenshots/logs.png)
+
+### Справка
+
+[![Справка](docs/screenshots/help.png)](docs/screenshots/help.png)
+
+---
+
 ## DNS
 
 ### `nfqws2 + mdig` (Zapret-only, per-site, `nfqws2 system DNS not changed`)
