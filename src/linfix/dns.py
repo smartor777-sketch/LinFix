@@ -931,6 +931,8 @@ def apply_system_dns_x(
 
     original_resolv = resolv_path.read_bytes() if resolv_path.exists() else b""
     original_iface = iface_path.read_bytes() if (iface_path and iface_path.exists()) else None
+    previous_snapshot = system_dns_snapshot(resolv_path)
+    result["previous_system_dns"] = previous_snapshot
 
     resolved_conf_path = Path("/etc/systemd/resolved.conf")
     resolv_symlink_target = resolv_path.resolve() if resolv_path.is_symlink() else None
@@ -1006,6 +1008,23 @@ def apply_system_dns_x(
 
         result["ok"] = True
         result["applied"] = True
+        # explicit notice: system DNS changed + to WHAT (name + IP)
+        after = system_dns_snapshot()
+        after_mgr = after.get("manager", {}) or {}
+        after_servers = after.get("nameservers") or []
+        result["X_name"] = (selected.name if selected is not None else provider_id)
+        result["X_ips"] = [x] if x else []
+        result["system_dns_changed"] = True
+        result["system_dns_now"] = {
+            "provider": after_mgr.get("mechanism", "unknown"),
+            "nameservers": list(after_servers),
+            "resolved_upstream": (after.get("resolved_dns", "") or "").strip().replace("\n", "; ") or None,
+        }
+        result["message"] = (
+            f"Системный DNS изменён (`system_dns_changed=true`): X={x} ({result['X_name']}, provider={provider_id}); "
+            f"app->X; теперь nameserver={', '.join(after_servers) or '127.0.0.53-stub'}; upstream={result['system_dns_now']['resolved_upstream'] or x}; "
+            f"no silent fallback; apply_all=false; nfqws2 system DNS not changed; backup+rollback ({bdir})."
+        )
         return result
     except Exception as exc:  # rollback
         result["error"] = f"{type(exc).__name__}: {exc}"
@@ -1137,6 +1156,10 @@ def apply_system_dns_x_rollback(
         result["error"] = "explicit_confirm=true required; nothing restored"; return result
 
     bdir = Path(backup_dir) if backup_dir else (default_state_dir() / "backups" / "system-dns-x")
+    if not bdir.exists() or not any((bdir / n).exists() for n in ("resolv.conf", "stub-resolv.conf", "resolved.conf", "interfaces")):
+        result["nothing_to_restore"] = True
+        result["error"] = f"Нечего откатывать: backup системного DNS не найден в {bdir}. nothing restored; no silent; `system_dns_changed` unchanged."
+        return result
     resolv_path = Path(resolv_conf)
     iface_path = Path(network_interfaces) if network_interfaces else None
     restored: list[str] = []
@@ -1159,8 +1182,18 @@ def apply_system_dns_x_rollback(
         if shutil.which("nmcli"):
             _run_ok(["nmcli", "con", "reload"])
         _run_ok(["systemctl", "reload", "systemd-resolved"]) or _run_ok(["systemctl", "restart", "systemd-resolved"])
-        result["rolled_back"] = True; result["ok"] = True; result["restored"] = restored
+        result["restored"] = restored
+        if not restored and not _run_ok(["resolvectl", "revert"]):
+            # нечего/невозможно откатить — честно
+            result["rolled_back"] = False; result["ok"] = False
+            result["nothing_to_restore"] = True
+            result["message"] = "Нечего откатывать: backup системного DNS не найден (и `resolvectl revert` ничего не сделал). nothing restored; no silent; `system_dns_changed` unchanged."
+            return result
+        result["rolled_back"] = True; result["ok"] = True
         result["system_dns_changed"] = True  # we restored prior state; honest (not silent)
+        result["message"] = "Системный DNS восстановлен из backup (сохранённого ДО изменения). no silent; `apply_all=false`; `nfqws2 system DNS not changed`."
         return result
     except Exception as exc:
-        result["error"] = f"{type(exc).__name__}: {exc}"; result["restored"] = restored; return result
+        result["error"] = f"{type(exc).__name__}: {exc}"; result["restored"] = restored
+        result["message"] = f"Откат невозможен: {type(exc).__name__}: {exc}. nothing restored; no silent."
+        return result
