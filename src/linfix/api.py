@@ -1893,6 +1893,24 @@ def apply_system_dns_x(
     return code, payload
 
 
+def apply_system_dns_x_rollback(
+    *,
+    explicit_confirm: bool = False,
+    backup_dir: str = "",
+) -> tuple[int, dict[str, object]]:
+    """Rollback app->X via pkexec `apply_system_dns_x_rollback`. NOTHING restored unless explicit_confirm=true.
+
+    Restores previous system-DNS state from backup (resolv.conf/stub/interfaces/resolved); no silent; `apply_all=false`;
+    `nfqws2 system DNS not changed`; `system_dns_changed` honest.
+    """
+    if not explicit_confirm:
+        return EXIT_ERROR, {"ok": False, "error": "explicit_confirm=true required; nothing restored",
+                            "rolled_back": False, "apply_all": False, "nfqws2_system_dns_changed": False}
+    args = ["--backup-dir", backup_dir, "--explicit-confirm"]
+    code, payload = util.run_helper("apply_system_dns_x_rollback", args)
+    return code, payload
+
+
 def nfqws2_mdig_apply_helper(
     cfg: Config,
     *,

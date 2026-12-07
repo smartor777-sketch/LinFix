@@ -127,7 +127,7 @@ class AppTests(unittest.TestCase):
             if isinstance(child, Gtk.FlowBoxChild)
         ]
         for label in (
-            "Перезапустить",
+            "Перезапустить Zapret2",
             "Перезапустить TgWsProxy",
             "Остановить TgWsProxy",
             "Остановить Zapret2",
@@ -443,7 +443,7 @@ class SettingsActionTests(unittest.TestCase):
         ):
             for child in screen.services_box.get_children():
                 button = child.get_child()
-                if button.get_label() in {"Перезапустить", "Перезапустить TgWsProxy",
+                if button.get_label() in {"Перезапустить Zapret2", "Перезапустить TgWsProxy",
                                           "Остановить TgWsProxy", "Остановить Zapret2"}:
                     button.emit("clicked")
 

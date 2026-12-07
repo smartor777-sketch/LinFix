@@ -303,11 +303,11 @@ class DnsScreen:
             self.routing_provider_combo.set_wrap_width(1)
         except (AttributeError, TypeError):
             pass
-        self.routing_provider_combo.append(dns.SYSTEM_PROVIDER, _("Системный DNS"))
+        # `system` здесь не нужен: нельзя менять DNS сам на себя; app→X требует сторонний X. (`provider_combo`-тестирование `system` сохранён.)
         for provider in dns.KNOWN_PROVIDERS:
             self.routing_provider_combo.append(provider.id, provider.name)
         self.routing_provider_combo.append(dns.CUSTOM_PROVIDER, _("Свой DNS-сервер (IPv4/IPv6)"))
-        self.routing_provider_combo.set_active_id(dns.SYSTEM_PROVIDER)
+        self.routing_provider_combo.set_active_id("quad9")  # MVP app→X default
         self.routing_provider_combo.connect("changed", self._sync_routing_provider)
         common.pack(self.routing_box, self.routing_provider_combo)
 
@@ -324,7 +324,7 @@ class DnsScreen:
         self.routing_custom_entry.set_visible(False)  # только при выборе custom
         common.pack(self.routing_box, self.routing_custom_entry)
 
-        self.save_custom_button = common.button(_("Сохранить свой DNS"), lambda _: self.save_custom_dns())
+        self.save_custom_button = common.button(_("Проверить и сохранить свой DNS"), lambda _: self.save_custom_dns())
         self.save_custom_button.set_hexpand(False)
         self.save_custom_button.set_halign(Gtk.Align.START)
         self.save_custom_button.set_size_request(-1, -1)  # compact; no full-width
@@ -355,6 +355,13 @@ class DnsScreen:
         self.apply_system_dns_x_button.set_hexpand(False)
         self.apply_system_dns_x_button.set_halign(Gtk.Align.START)
         common.pack(self.routing_box, self.apply_system_dns_x_button)
+        # rollback app->X: restore previous system DNS from backup; NOT silent; explicit.
+        self.apply_system_dns_x_rollback_button = common.button(
+            _("↩️ Вернуть предыдущий системный DNS (backup)"), lambda _: self.apply_system_dns_x_rollback(), css_class="dns-danger-pink"
+        )
+        self.apply_system_dns_x_rollback_button.set_hexpand(False)
+        self.apply_system_dns_x_rollback_button.set_halign(Gtk.Align.START)
+        common.pack(self.routing_box, self.apply_system_dns_x_rollback_button)
 
         self.scope_label = common.label(
             _("Область: per-site Zapret-listed domains (`scope=zapret_only`); TgWsProxy/CF-прокси исключены; `nfqws2 system DNS not changed`; `apply_all=false`; системный DNS меняется ТОЛЬКО отдельной кнопкой app→X с явным подтверждением (`system_dns_changed`); не route-all."),
@@ -419,6 +426,34 @@ class DnsScreen:
         self._update_custom_sensitivity()
         self.load()
 
+    def apply_system_dns_x_rollback(self, _button=None) -> None:
+        """Rollback app->X: restore previous system DNS from backup. NOT silent; explicit confirm."""
+        title = _("↩️ Вернуть предыдущий системный DNS (backup)")
+        dialog = Gtk.MessageDialog(
+            transient_for=self.app.window, flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.NONE,
+            text=_("Восстановить предыдущий системный DNS из backup (сохранённого перед app→X)?\n"
+                   "resolv.conf / stub / resolved.conf / NetworkManager revert; no silent; `apply_all=false`; `nfqws2 system DNS not changed`. Нужны права."),
+        )
+        dialog.add_button(_("Отмена"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(_("Восстановить"), Gtk.ResponseType.APPLY)
+        response = dialog.run(); dialog.destroy()
+        if response != Gtk.ResponseType.APPLY:
+            return
+
+        def job():
+            return api.apply_system_dns_x_rollback(explicit_confirm=True)
+
+        def done(result) -> None:
+            code, payload = result
+            common.scrollable_message(self.app, _("Rollback системного DNS\n\n") + "\n".join(f"{k}: {v}" for k, v in sorted(payload.items())),
+                                      title=title, message_type=Gtk.MessageType.INFO if payload.get("ok") else Gtk.MessageType.ERROR)
+
+        def failed(exc: Exception) -> None:
+            common.scrollable_message(self.app, _("Rollback ошибка: {err}").format(err=exc), title=title, message_type=Gtk.MessageType.ERROR)
+
+        run_in_thread(job, on_done=done, on_error=failed)
+
     def apply_system_dns_x(self, _button=None) -> None:
         """Design-1 app->X (system DNS -> 9.9.9.9, MVP; not silent; backup+rollback; explicit)."""
         title = _("app→X: system DNS → 9.9.9.9")
@@ -445,7 +480,7 @@ class DnsScreen:
 
         def job():
             provider_id = self.routing_provider_combo.get_active_id() or "quad9"
-            if provider_id in (dns.SYSTEM_PROVIDER, None):
+            if provider_id in (dns.SYSTEM_PROVIDER, None, ""):
                 provider_id = "quad9"  # app→X требует сторонний X; по умолчанию quad9 (9.9.9.9)
             custom_server = ""
             if provider_id == dns.CUSTOM_PROVIDER:
@@ -528,6 +563,7 @@ class DnsScreen:
     def _update_custom_sensitivity(self) -> None:
         provider_id = self.provider_combo.get_active_id() or dns.SYSTEM_PROVIDER
         self.custom_entry.set_sensitive(provider_id == dns.CUSTOM_PROVIDER)
+        self.custom_entry.set_visible(provider_id == dns.CUSTOM_PROVIDER)  # строка кастомного DNS только при выборе custom
         provider = dns.provider_by_id(provider_id)
         if provider is None:
             if provider_id == dns.SYSTEM_PROVIDER:
@@ -719,7 +755,7 @@ class DnsScreen:
 
         def restore_button() -> None:
             self.save_custom_button.set_sensitive(True)
-            self.save_custom_button.set_label(_("Сохранить свой DNS"))
+            self.save_custom_button.set_label(_("Проверить и сохранить свой DNS"))
 
         def job():
             return self._check_custom_dns_servers(servers)

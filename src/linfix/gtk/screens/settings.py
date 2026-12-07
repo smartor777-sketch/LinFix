@@ -200,17 +200,16 @@ class SettingsScreen:
         def add_service(text: str, handler) -> None:
             self.services_box.add(common.button(text, handler))
 
-        add_service(_("Перезапустить"), lambda _: self._run_op(lambda: api.restart_zapret(self.app.cfg)))
-        add_service(
-            _("Перезапустить TgWsProxy"), lambda _: self._run_op(lambda: api.restart_tgws(self.app.cfg))
-        )
+        # сначала параграф Zapret2 + его кнопки
+        common.pack(self.box, common.label(_("Запуск и остановка Zapret2"), css_class="section-title"))
+        add_service(_("Перезапустить Zapret2"), lambda _: self._run_op(lambda: api.restart_zapret(self.app.cfg)))
+        add_service(_("Остановить Zapret2"), lambda _: self._run_op(lambda: api.stop_zapret(self.app.cfg)))
+        # потом параграф TgWsProxy + его кнопки
+        common.pack(self.box, common.label(_("Перезапустить TgWsProxy"), css_class="section-title"))
+        add_service(_("Перезапустить TgWsProxy"), lambda _: self._run_op(lambda: api.restart_tgws(self.app.cfg)))
         add_service(_("Остановить TgWsProxy"), lambda _: self._run_op(lambda: api.stop_tgws(self.app.cfg)))
-        add_service(
-            _("Остановить Zapret2"), lambda _: self._run_op(lambda: api.stop_zapret(self.app.cfg))
-        )
         add_service(_("Подключить Telegram"), lambda _: self.open_telegram())
         add_service(_("Очистить логи"), lambda _: self.clear_logs())
-        # fill=True по горизонтали в вертикальном Box — на всю ширину окна.
         self.box.pack_start(self.services_box, False, True, 0)
 
         # Telegram: ссылка (перенесена из «Статус»).
@@ -473,10 +472,14 @@ class SettingsScreen:
                 except OSError as exc:
                     common.message(self.app, _("Не удалось удалить {name}: {err}").format(name=target.name, err=exc))
                     return
+        scope = _("TgWsProxy proxy.log + rotated .1 (НЕ zapret2/systemd/journal)")
         if removed:
+            msg = _("Очистить логи: удалено {names}.\nОчищены только {scope}.").format(names=", ".join(removed), scope=scope)
             common.toast(self.app, _("Удалено: {names}").format(names=", ".join(removed)))
+            common.message(self.app, msg)
         else:
             common.toast(self.app, _("Логи уже пусты"))
+            common.message(self.app, _("Очистить логи: удалять нечего.\nОчищаются только {scope}.").format(scope=scope))
 
     def open_telegram(self) -> None:
         link = api.connect_telegram(self.app.cfg)

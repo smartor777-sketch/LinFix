@@ -50,6 +50,7 @@ ALLOWED_ACTIONS = {
     "config.dns",
     "nfqws2_mdig_apply",
     "apply_system_dns_x",
+    "apply_system_dns_x_rollback",
     "config.guard",
     "config.guard.watchdog",
     "config.blockcheck",
@@ -414,6 +415,20 @@ def action_config_dns(args: argparse.Namespace) -> tuple[int, dict[str, object]]
                 target.unlink()
             raise HelperError(f"после правки конфиг некорректен: {exc}") from exc
     return 0, {"ok": True, "key": key, "value": value, **meta}
+
+
+def action_apply_system_dns_x_rollback(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    """Rollback app->X: restore previous system DNS from backup. NOT silent; explicit; no fallback added."""
+    from . import dns as dns_mod
+    if not args.explicit_confirm:
+        raise HelperError("apply_system_dns_x_rollback: `explicit_confirm=true` required; nothing restored")
+    result = dns_mod.apply_system_dns_x_rollback(
+        explicit_confirm=True,
+        backup_dir=(args.backup_dir or None),
+        resolv_conf=(args.resolv_conf or "/etc/resolv.conf"),
+        network_interfaces=(args.network_interfaces if args.network_interfaces is not None else "/etc/network/interfaces"),
+    )
+    return (0 if result.get("ok") else 1), result
 
 
 def action_apply_system_dns_x(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
@@ -1805,6 +1820,8 @@ def main(argv: list[str] | None = None) -> int:
             code, payload = action_nfqws2_mdig_apply(args)
         elif args.action == "apply_system_dns_x":
             code, payload = action_apply_system_dns_x(args)
+        elif args.action == "apply_system_dns_x_rollback":
+            code, payload = action_apply_system_dns_x_rollback(args)
         elif args.action == "config.blockcheck":
             code, payload = action_config_blockcheck(args)
         elif args.action == "net.clear_ipv6_blackholes":

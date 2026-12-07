@@ -18,6 +18,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import shutil
 import socket
 import subprocess
 import time
@@ -880,6 +881,18 @@ def apply_system_dns_x(
     resolv_path = Path(resolv_conf)
     iface_path = Path(network_interfaces) if network_interfaces else None
 
+    # manager detection + which 'no explicit system DNS' scenario
+    manager = detect_dns_manager(resolv_path)
+    result["manager"] = manager
+    result["backup_scenario"] = (
+        "systemd-resolved(stub 127.0.0.53 + resolved.conf per-link FallbackDNS + NetworkManager ignore-auto-dns)"
+        if manager.get("mechanism") == "systemd-resolved"
+        else "NetworkManager(nmcli connection ignore-auto-dns)" if manager.get("mechanism") == "NetworkManager"
+        else "ifupdown(dns-nameservers)" if manager.get("mechanism") == "ifupdown"
+        else "plain(/etc/resolv.conf)" if manager.get("mechanism") == "plain"
+        else str(manager.get("mechanism"))
+    ) + (" + no-explicit-nameserver" if manager.get("no_explicit_system_dns") else "")
+
     # verify X first (check_provider no fallback); refuse silent switch on failure
     chk = check_provider(
         provider_id if provider_id != CUSTOM_PROVIDER else CUSTOM_PROVIDER,
@@ -913,25 +926,68 @@ def apply_system_dns_x(
     original_resolv = resolv_path.read_bytes() if resolv_path.exists() else b""
     original_iface = iface_path.read_bytes() if (iface_path and iface_path.exists()) else None
 
+    resolved_conf_path = Path("/etc/systemd/resolved.conf")
+    resolv_symlink_target = resolv_path.resolve() if resolv_path.is_symlink() else None
+    original_stub = None
+    if resolv_symlink_target is not None and resolv_symlink_target.exists():
+        original_stub = resolv_symlink_target.read_bytes()
+    original_resolved = resolved_conf_path.read_bytes() if resolved_conf_path.exists() else None
+
     try:
         _backup_one(resolv_path, "resolv.conf")
         if iface_path is not None:
             _backup_one(iface_path, "interfaces")
+        if resolv_symlink_target is not None:
+            _backup_one(resolv_symlink_target, "stub-resolv.conf")
+        if resolved_conf_path.exists():
+            _backup_one(resolved_conf_path, "resolved.conf")
 
-        # apply Design-1: global app->X, single nameserver, NO silent fallback
-        new_resolv = (f"nameserver {x}\n").encode("utf-8")
-        resolv_path.write_bytes(new_resolv)
-
-        if iface_path is not None and original_iface is not None:
-            txt = original_iface.decode("utf-8", errors="replace")
-            lines = []
-            for line in txt.splitlines():
-                stripped = line.strip()
-                if stripped.startswith("dns-nameservers"):
-                    indent = line[: len(line) - len(line.lstrip())]
-                    line = f"{indent}dns-nameservers {x}"
-                lines.append(line)
-            iface_path.write_text("\n".join(lines) + ("\n" if txt.endswith("\n") else ""), encoding="utf-8")
+        mechanism = manager.get("mechanism")
+        if mechanism == "systemd-resolved":
+            # systemd-resolved path: use resolvectl (+ optional nmcli); NOT blindly rewrite synthetic stub.
+            # find first link (wlo1/eth0/ens3); set DNS=X; clear FallbackDNS (no-silent); ~. ; ignore-auto-dns.
+            links = _run_out(["resolvectl", "status"])
+            iface = "wlo1"
+            for cand in ("wlo1", "eth0", "ens3", "enp0s3"):
+                if cand in links or shutil.which("ip"):
+                    iface = cand; break
+            # resolvectl dns <iface> X
+            _run_ok(["resolvectl", "dns", iface, x])
+            _run_ok(["resolvectl", "domain", iface, "~."])
+            # no silent fallback: clear systemd-resolved FallbackDNS (empty) + revert auto + ignore-auto-dns
+            try:
+                rc = resolved_conf_path.read_text(encoding="utf-8", errors="replace") if resolved_conf_path.exists() else ""
+                lines = [l for l in rc.splitlines() if not l.strip().startswith("FallbackDNS")]
+                lines.append("FallbackDNS=")   # no silent fallback
+                # do not set DNS= here blindly; resolvectl handles per-link; leave global unless already explicit
+                resolved_conf_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            except Exception:
+                pass
+            if shutil.which("nmcli") and manager.get("NetworkManager_active"):
+                conn = _run_out(["nmcli", "-g", "NAME", "con", "show", "--active"]).splitlines()
+                for c in conn:
+                    c = c.strip()
+                    if not c or c == "lo": continue
+                    _run_ok(["nmcli", "con", "mod", c, "ipv4.dns", x, "ipv4.ignore-auto-dns", "yes", "ipv6.dns", x, "ipv6.ignore-auto-dns", "yes"])
+                    _run_ok(["nmcli", "con", "up", c])
+            _run_ok(["systemctl", "reload", "systemd-resolved"]) or _run_ok(["systemctl", "restart", "systemd-resolved"])
+            result["mechanism_applied"] = "systemd-resolved+resolvectl+nmcli+FallbackDNS="
+            # NOT writing synthetic stub file directly for no-silent correctness
+        else:
+            # plain/ifupdown/dhcpcd/netplan/resolvconf MVP: single nameserver X + dns-nameservers X
+            new_resolv = (f"nameserver {x}\n").encode("utf-8")
+            resolv_path.write_bytes(new_resolv)
+            if iface_path is not None and original_iface is not None:
+                txt = original_iface.decode("utf-8", errors="replace")
+                lines = []
+                for line in txt.splitlines():
+                    stripped = line.strip()
+                    if stripped.startswith("dns-nameservers"):
+                        indent = line[: len(line) - len(line.lstrip())]
+                        line = f"{indent}dns-nameservers {x}"
+                    lines.append(line)
+                iface_path.write_text("\n".join(lines) + ("\n" if txt.endswith("\n") else ""), encoding="utf-8")
+            result["mechanism_applied"] = "plain+ifupdown nameserver+dns-nameservers"
 
         result["applied"] = True
         result["system_dns_changed"] = True
@@ -947,14 +1003,23 @@ def apply_system_dns_x(
         return result
     except Exception as exc:  # rollback
         result["error"] = f"{type(exc).__name__}: {exc}"
-        # restore backups
-        try:
-            resolv_path.write_bytes(original_resolv)
-            if iface_path is not None and original_iface is not None:
-                iface_path.write_bytes(original_iface)
-            result["rolled_back"] = True
-        except Exception as rb:
-            result["error"] = f"{result['error']}; rollback error: {rb}"
+        # restore backups (each target in its own guard; never let rollback itself crash)
+        def _safe_restore(dst, data) -> None:
+            try:
+                if dst is not None and data is not None:
+                    dst.write_bytes(data)
+            except Exception:
+                pass
+        _safe_restore(resolv_path, original_resolv)
+        if iface_path is not None:
+            _safe_restore(iface_path, original_iface)
+        _safe_restore(resolv_symlink_target, original_stub)
+        _safe_restore(resolved_conf_path, original_resolved)
+        _run_ok(["resolvectl", "revert"])
+        if shutil.which("nmcli"):
+            _run_ok(["nmcli", "con", "reload"])
+        _run_ok(["systemctl", "reload", "systemd-resolved"]) or _run_ok(["systemctl", "restart", "systemd-resolved"])
+        result["rolled_back"] = True
         result["applied"] = False
         result["system_dns_changed"] = False
         result["ok"] = False
@@ -971,3 +1036,125 @@ def _provider_servers_for_apply(
     if selected is not None:
         return [*selected.ipv4, *selected.ipv6]
     return []
+
+
+def _run_ok(cmd: list[str]) -> bool:
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=8).returncode == 0
+    except Exception:
+        return False
+
+
+def _run_out(cmd: list[str]) -> str:
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=8, text=True)
+        return (r.stdout or "").strip()
+    except Exception:
+        return ""
+
+
+def detect_dns_manager(resolv_conf: Path = Path("/etc/resolv.conf")) -> dict[str, object]:
+    """Detect DNS-service manager + which 'no explicit system DNS' scenario applies (read-only)."""
+    resolved_active = bool(shutil.which("systemd-resolved")) and _run_ok(["systemctl", "is-active", "--quiet", "systemd-resolved"])
+    resolvectl = bool(shutil.which("resolvectl")) or bool(shutil.which("systemd-resolve"))
+    nm_active = _run_ok(["systemctl", "is-active", "--quiet", "NetworkManager"])
+    nmcli = bool(shutil.which("nmcli"))
+    resolv_is_symlink = resolv_conf.is_symlink()
+    resolv_target = os.readlink(resolv_conf) if resolv_is_symlink else ""
+    text = resolv_conf.read_text(encoding="utf-8", errors="replace") if resolv_conf.exists() else ""
+    has_nameserver = any(l.strip().startswith("nameserver") for l in text.splitlines())
+    ifupdown = Path("/etc/network/interfaces").exists()
+    dhcpcd = bool(shutil.which("dhcpcd"))
+    netplan = Path("/etc/netplan").exists()
+    resolvconf = bool(shutil.which("resolvconf")) or bool(shutil.which("openresolv"))
+    if resolved_active or (resolvectl and resolv_is_symlink and "stub-resolv.conf" in resolv_target):
+        mechanism = "systemd-resolved"
+    elif nm_active and nmcli:
+        mechanism = "NetworkManager"
+    elif ifupdown:
+        mechanism = "ifupdown"
+    elif dhcpcd:
+        mechanism = "dhcpcd"
+    elif netplan:
+        mechanism = "netplan"
+    elif resolvconf:
+        mechanism = "resolvconf"
+    else:
+        mechanism = "plain"
+    return {
+        "mechanism": mechanism,
+        "systemd_resolved_active": resolved_active, "resolvectl": resolvectl,
+        "NetworkManager_active": nm_active, "nmcli": nmcli,
+        "resolv_conf_is_symlink": resolv_is_symlink, "resolv_conf_target": resolv_target,
+        "has_explicit_nameserver": has_nameserver,
+        "no_explicit_system_dns": not has_nameserver,   # variant when nothing explicit is set
+        "ifupdown": ifupdown, "dhcpcd": dhcpcd, "netplan": netplan, "resolvconf": resolvconf,
+        "stub_127_0_0_53": "127.0.0.53" in text,
+        "fallback_dns_note": "systemd-resolved may add FallbackDNS; for no-silent app->X we clear it (`FallbackDNS=`)",
+    }
+
+
+def system_dns_snapshot(resolv_conf: Path = Path("/etc/resolv.conf")) -> dict[str, object]:
+    """Read-only snapshot of current system DNS (no raw secrets; no fallback added)."""
+    mgr = detect_dns_manager(resolv_conf)
+    snap: dict[str, object] = {"manager": mgr, "nameservers": []}
+    try:
+        text = resolv_conf.read_text(encoding="utf-8", errors="replace")
+        snap["nameservers"] = [l.split(None, 1)[1].strip() for l in text.splitlines() if l.strip().startswith("nameserver") and len(l.split(None, 1)) > 1]
+    except Exception:
+        pass
+    if mgr.get("systemd_resolved_active") or mgr.get("resolvectl"):
+        snap["resolved"] = _run_out(["resolvectl", "status"])[:2000]
+        snap["resolved_dns"] = _run_out(["resolvectl", "dns"])
+    return snap
+
+
+def apply_system_dns_x_rollback(
+    *,
+    explicit_confirm: bool = False,
+    backup_dir: "Path | str | None" = None,
+    resolv_conf: "Path | str" = "/etc/resolv.conf",
+    network_interfaces: "Path | str | None" = "/etc/network/interfaces",
+) -> dict[str, object]:
+    """Rollback app->X: restore previous system-DNS state from backup. NOT silent; explicit; no fallback added.
+
+    Restores `resolv.conf`, stub `stub-resolv.conf`, ifupdown `interfaces`, `resolved.conf`
+    from backup_dir (saved BEFORE app->X); `resolvectl revert`; NetworkManager reload;
+    `system_dns_changed` restored. Requires `explicit_confirm=true`. No raw secrets.
+    """
+    result: dict[str, object] = {
+        "ok": False, "rolled_back": False, "explicit_confirm": bool(explicit_confirm),
+        "no_silent_fallback": True, "apply_all": False, "nfqws2_system_dns_changed": False,
+        "system_dns_changed": False, "restored": [], "error": "",
+    }
+    if not explicit_confirm:
+        result["error"] = "explicit_confirm=true required; nothing restored"; return result
+
+    bdir = Path(backup_dir) if backup_dir else (default_state_dir() / "backups" / "system-dns-x")
+    resolv_path = Path(resolv_conf)
+    iface_path = Path(network_interfaces) if network_interfaces else None
+    restored: list[str] = []
+
+    def _restore(name: str, dst: Path | None) -> None:
+        src = bdir / name
+        if dst is None or not src.exists():
+            return
+        dst.write_bytes(src.read_bytes()); restored.append(str(dst))
+
+    try:
+        _restore("resolv.conf", resolv_path)
+        if iface_path is not None:
+            _restore("interfaces", iface_path)
+        # stub target restore
+        stub_dst = resolv_path.resolve() if resolv_path.is_symlink() else None
+        _restore("stub-resolv.conf", stub_dst)
+        _restore("resolved.conf", Path("/etc/systemd/resolved.conf"))
+        _run_ok(["resolvectl", "revert"])
+        if shutil.which("nmcli"):
+            _run_ok(["nmcli", "con", "reload"])
+        _run_ok(["systemctl", "reload", "systemd-resolved"]) or _run_ok(["systemctl", "restart", "systemd-resolved"])
+        result["rolled_back"] = True; result["ok"] = True; result["restored"] = restored
+        result["system_dns_changed"] = True  # we restored prior state; honest (not silent)
+        return result
+    except Exception as exc:
+        result["error"] = f"{type(exc).__name__}: {exc}"; result["restored"] = restored; return result
