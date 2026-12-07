@@ -174,6 +174,14 @@ switch slider {
     font-style: italic;
 }
 
+/* app→X: светло-розовый фон кнопки смены системного DNS. */
+.dns-danger-pink {
+    background-image: none;
+    background-color: #fbd9e5;
+    border-color: #f4b3c9;
+    color: #333333;
+}
+
 /* Информационная надпись перед списком доменов после загрузки источника. */
 .source-note {
     font-weight: bold;

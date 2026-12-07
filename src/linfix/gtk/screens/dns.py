@@ -260,32 +260,18 @@ class DnsScreen:
         common.pack(self.testing_box, help_box)
 
         # --------------------- Custom DNS routing ---------------------
-        # NOTE (honest scope): this subsection is named "Custom DNS routing",
-        # but in this build NOTHING is applied.  Choosing custom DNS affects
-        # only LinFix's own checks + safe `mdig` dry-run; it does
-        # NOT enable routing.  No nfqws2/mdig/systemd-resolved/NetworkManager/
-        # TgWsProxy/system-DNS changes; no silent system-DNS fallback;
-        # scope=zapret_only; apply_all=false; nfqws2_changed=false.
+        # Custom DNS routing — что это, честный scope.
         common.pack(
             self.routing_box,
             common.label(
                 _(
-                    "Custom DNS routing. Пока безопасный режим: ничего не применяется. "
-                    "Выбор custom DNS используется только для проверок LinFix и `mdig` dry-run; "
-                    "nfqws2, mdig, systemd-resolved, NetworkManager, системный DNS и TgWsProxy не меняются; "
-                    "apply_all=false; scope=zapret_only; no silent system-DNS fallback."
+                    "Custom DNS routing. "
+                    "Выберите DNS-сервис: сначала проверяйте его в «DNS» → «Тестирование»; "
+                    "выбор сохраняется для LinFix (`scope=zapret_only`), `nfqws2 system DNS not changed`, `apply_all=false`, no silent fallback. "
+                    "Отдельная кнопка app→X меняет системный DNS ОС-wide (`system_dns_changed`) только с явным подтверждением."
                 ),
                 wrap=True,
                 css_class="hint-italic",
-            ),
-        )
-
-        common.pack(self.routing_box, common.label(_("Включить DNS routing"), css_class="section-title"))
-        common.pack(
-            self.routing_box,
-            common.label(
-                _("Пока не реализовано/не применяется: включение routing не меняет nfqws2 и системный DNS. См. «Как работает кастомный DNS» ниже."),
-                wrap=True,
             ),
         )
 
@@ -326,18 +312,27 @@ class DnsScreen:
         # Custom DNS not from provider list: check syntactically + that it
         # actually answers, then SAVE to LinFix config.  No system DNS change;
         # no silent system-DNS fallback; routing errors are shown with copy.
-        self.save_custom_button = common.button(_("Сохранить"), lambda _: self.save_custom_dns())
-        self.save_custom_button.set_hexpand(False)
-        self.save_custom_button.set_halign(Gtk.Align.START)
-        self.save_custom_button.set_size_request(-1, -1)  # compact; no full-width
-        common.pack(self.routing_box, self.save_custom_button)
         # Custom DNS-сервер не из списка провайдеров (IPv4/IPv6, через пробел/запятую/новую строку).
+        # Поле появляется ТОЛЬКО при выборе «Свой DNS-сервер»; стоит МЕЖДУ dropdown и Save.
         self.routing_custom_entry = common.entry()
         self.routing_custom_entry.set_placeholder_text(_("Свой DNS-сервер(ы) IPv4/IPv6 не из списка"))
         self.routing_custom_entry.set_hexpand(False)
         self.routing_custom_entry.set_halign(Gtk.Align.START)
         self.routing_custom_entry.set_size_request(420, -1)
+        self.routing_custom_entry.set_visible(False)  # только при выборе custom
         common.pack(self.routing_box, self.routing_custom_entry)
+
+        self.save_custom_button = common.button(_("Сохранить свой DNS"), lambda _: self.save_custom_dns())
+        self.save_custom_button.set_hexpand(False)
+        self.save_custom_button.set_halign(Gtk.Align.START)
+        self.save_custom_button.set_size_request(-1, -1)  # compact; no full-width
+        common.pack(self.routing_box, self.save_custom_button)
+        self.save_custom_explain = common.label(
+            _("Сохранить свой DNS: проверяет IPv4/IPv6 и что сервер реально отвечает (custom, не из списка), "
+               "затем сохраняет provider=custom в LinFix-конфиг; `nfqws2 system DNS not changed`, системный DNS НЕ меняется, no silent."),
+            wrap=True,
+        )
+        common.pack(self.routing_box, self.save_custom_explain)
 
 
 
@@ -345,16 +340,8 @@ class DnsScreen:
 
         # stage-5-style app->X (system DNS -> one third-party X=9.9.9.9, MVP; NOT silent; NOT route-all;
         # NOT nfqws2 system DNS; backup+rollback; explicit confirm; needs root/helper). NOT stage-4.1 nfqws2.
-        self.apply_system_dns_x_explain = common.label(
-            _("Применить DNS-сервис X как системный DNS: сначала проверяется X (check_provider, раздел «DNS» → «Тестирование»), "
-               "затем после подтверждения записывается nameserver X / dns-nameservers X (app→X). "
-               "Только один DNS X, без silent fallback; `nfqws2 system DNS not changed`; `apply_all=false`; backup + rollback; "
-               "`system_dns_changed`; нужны права (root/pkexec). Ничего не применяется без явного подтверждения."),
-            wrap=True,
-        )
-        common.pack(self.routing_box, self.apply_system_dns_x_explain)
         self.apply_system_dns_x_button = common.button(
-            _("⚠️ Сменить системный DNS → X (app→X, подтверждение)"), lambda _: self.apply_system_dns_x()
+            _("⚠️ Сменить системный DNS → X (app→X, подтверждение)"), lambda _: self.apply_system_dns_x(), css_class="dns-danger-pink"
         )
         self.apply_system_dns_x_button.set_hexpand(False)
         self.apply_system_dns_x_button.set_halign(Gtk.Align.START)
@@ -518,6 +505,8 @@ class DnsScreen:
                 self.provider_combo.set_active_id(active)
         finally:
             self._syncing_provider = False
+        if hasattr(self, "routing_custom_entry"):
+            self.routing_custom_entry.set_visible(active == dns.CUSTOM_PROVIDER)  # только при выборе custom
         self._update_custom_sensitivity()
 
     def _update_custom_sensitivity(self) -> None:
@@ -707,7 +696,7 @@ class DnsScreen:
 
         def restore_button() -> None:
             self.save_custom_button.set_sensitive(True)
-            self.save_custom_button.set_label(_("Сохранить"))
+            self.save_custom_button.set_label(_("Сохранить свой DNS"))
 
         def job():
             return self._check_custom_dns_servers(servers)
