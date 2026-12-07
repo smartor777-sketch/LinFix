@@ -1163,6 +1163,16 @@ def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) 
         results.append({"domain": domain, "ok": ok, "addresses": addresses, "dns_server": dns_server, "tested_dns_server": dns_server, "error": "; ".join(errors)})
 
     ok_count = sum(1 for item in results if item["ok"])
+    # для system-DNS выводим РЕАЛЬНЫЙ провайдер + IP системного DNS (а не просто «system DNS»)
+    snap = dns.system_dns_snapshot()
+    snap_mgr = snap.get("manager", {}) or {}
+    system_nameservers = snap.get("nameservers") or []
+    if servers:
+        tested = servers
+    elif system_nameservers:
+        tested = list(system_nameservers)
+    else:
+        tested = ["system DNS"]
     return EXIT_OK, {
         "ok": True,
         "scope": "zapret_only",
@@ -1173,7 +1183,10 @@ def zapret_dns_preflight(cfg: Config, *, limit: int = 20, timeout: float = 5.0) 
         "dns_provider": dns_cfg.provider,
         "custom_servers": list(dns_cfg.custom_servers),
         "effective_servers": servers,
-        "tested_dns_servers": servers if servers else ["system DNS"],
+        "tested_dns_servers": tested,
+        "system_dns_provider": snap_mgr.get("mechanism", "unknown"),
+        "system_dns_server_ip": list(system_nameservers),
+        "system_dns_resolved_upstream": (snap.get("resolved_dns", "") or "").strip().replace("\n", "; ") or None,
         "total": len(results),
         "ok_count": ok_count,
         "results": results,
