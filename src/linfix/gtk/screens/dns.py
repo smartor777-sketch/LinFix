@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from gi.repository import Gtk, Pango
+from gi.repository import GLib, Gtk, Pango
 
 from ... import api, dns
 from ..i18n import _
@@ -712,7 +712,7 @@ class DnsScreen:
         servers = list(servers)
         self.save_custom_button.set_sensitive(False)
         self.save_custom_button.set_label(_("⏳ Проверка и сохранение…"))
-        self.status.set_text(_("⏳ Проверка и сохранение пользовательского DNS…"))
+        self.status.set_text(_("⏳ Проверяю {n} DNS-сервер(ов): {servers}…").format(n=len(servers), servers=", ".join(servers)))
         common.toast(self.app, _("⏳ Проверка и сохранение DNS-провайдера…"))
 
         def restore_button() -> None:
@@ -811,20 +811,36 @@ class DnsScreen:
         else:
             self.saved_custom_info.set_visible(False)
 
+    def _status_async(self, text: str) -> None:
+        """Потокобезопасно показать, что проверяется сейчас."""
+        try:
+            GLib.idle_add(self.status.set_text, text)
+        except Exception:
+            try:
+                self.status.set_text(text)
+            except Exception:
+                pass
+
     def _check_custom_dns_servers(self, servers: list[str]) -> list[tuple[str, str]]:
         """Return list of (server, error) for non-working custom DNS servers."""
 
         failed: list[tuple[str, str]] = []
-        for server in servers:
+        total = len(servers)
+        for index, server in enumerate(servers, 1):
+            self._status_async(_("⏳ [{i}/{n}] проверяю {server}…").format(i=index, n=total, server=server))
             ok, error = self._test_custom_dns_server(server)
             if not ok:
                 failed.append((server, error))
+                self._status_async(_("❌ {server}: {error}").format(server=server, error=error))
+            else:
+                self._status_async(_("✅ {server}: сервер отвечает (A/AAAA, no silent fallback)").format(server=server))
         return failed
 
     def _test_custom_dns_server(self, server: str, timeout: float = 5.0) -> tuple[bool, str]:
         """Syntactic-validated IP server actually answers A/AAAA; no system fallback."""
 
         # 1) existing provider-check path (no system fallback inside check_provider)
+        self._status_async(_("⏳ {server}: check_provider (проверка DNS-сервиса, A/AAAA, timeout)…").format(server=server))
         try:
             payload = dns.check_provider(
                 dns.CUSTOM_PROVIDER,
@@ -841,6 +857,7 @@ class DnsScreen:
 
         # 2) our own raw mdig/raw-DNS checker against the SAME explicit server
         #    (not a system-DNS fallback; just a second checker).
+        self._status_async(_("⏳ {server}: mdig raw-DNS (example.com A/AAAA, timeout)…").format(server=server))
         try:
             raw = dns.mdig_custom_resolve(["example.com"], server=server, timeout=timeout)
             if raw.get("ok"):
