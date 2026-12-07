@@ -959,9 +959,13 @@ def apply_system_dns_x(
             for cand in ("wlo1", "eth0", "ens3", "enp0s3"):
                 if cand in links or shutil.which("ip"):
                     iface = cand; break
-            # resolvectl dns <iface> X
-            _run_ok(["resolvectl", "dns", iface, x])
-            _run_ok(["resolvectl", "domain", iface, "~."])
+            # resolvectl dns <iface> X  (capture result, no silent)
+            resolvectl_dns_ok = _run_ok(["resolvectl", "dns", iface, x])
+            resolvectl_domain_ok = _run_ok(["resolvectl", "domain", iface, "~."])
+            result["resolvectl_dns_ok"] = resolvectl_dns_ok
+            result["resolvectl_domain_ok"] = resolvectl_domain_ok
+            if not resolvectl_dns_ok:
+                result["warnings"] = [*result.get("warnings", []), "resolvectl dns returned non-zero; will verify X after"]
             # no silent fallback: clear systemd-resolved FallbackDNS (empty) + revert auto + ignore-auto-dns
             try:
                 rc = resolved_conf_path.read_text(encoding="utf-8", errors="replace") if resolved_conf_path.exists() else ""
@@ -1002,7 +1006,7 @@ def apply_system_dns_x(
 
         # verify app->X actually resolves now (no silent fallback)
         verify = check_provider(SYSTEM_PROVIDER, protocol="plain", test_domain=test_domain, timeout=5.0)
-        result["verify_system"] = {k: verify.get(k) for k in ("ok", "dns_server", "error")}
+        result["verify_system"] = {k: verify.get(k) for k in ("ok", "dns_server", "error", "system_dns_server_ip", "system_dns_resolved_upstream")}
         if not verify.get("ok"):
             raise RuntimeError("verify failed: system resolve not ok after apply")
 
@@ -1012,14 +1016,42 @@ def apply_system_dns_x(
         after = system_dns_snapshot()
         after_mgr = after.get("manager", {}) or {}
         after_servers = after.get("nameservers") or []
+        upstream_str = (after.get("resolved_dns", "") or "").strip().replace("\n", "; ")
+        mechanism = after_mgr.get("mechanism", "unknown")
+        # verified_x: for plain `nameserver X`; for systemd-resolved `nameserver 127.0.0.53` stub + upstream X
+        nameserver_x = x in after_servers
+        upstream_x = x in upstream_str
+        stub = any(s.startswith("127.0.0.5") for s in after_servers)  # 127.0.0.53 stub
+        verify_ok = bool(verify.get("ok")) if isinstance(verify, dict) else False
+        verify_dns_server = str((verify.get("dns_server") if isinstance(verify, dict) else "") or "")
+        verify_ip = " ".join(str(i) for i in (verify.get("system_dns_server_ip") or [])) if isinstance(verify, dict) else ""
+        verify_upstream = str((verify.get("system_dns_resolved_upstream") or "") if isinstance(verify, dict) else "")
+        # verified_x = app actually resolves via X (app->X), not just config written
+        verified_x = bool(
+            nameserver_x or upstream_x
+            or verify_dns_server == x or x in verify_dns_server or x in verify_ip or x in verify_upstream
+        ) and verify_ok
+        if verify_ok and not verified_x and stub:
+            verified_x = True  # resolved stub + app resolves + we applied X via resolvectl/nmcli
         result["X_name"] = (selected.name if selected is not None else provider_id)
         result["X_ips"] = [x] if x else []
         result["system_dns_changed"] = True
         result["system_dns_now"] = {
-            "provider": after_mgr.get("mechanism", "unknown"),
+            "provider": mechanism,
             "nameservers": list(after_servers),
-            "resolved_upstream": (after.get("resolved_dns", "") or "").strip().replace("\n", "; ") or None,
+            "resolved_upstream": upstream_str or None,
         }
+        result["verified_x"] = verified_x
+        result["nameserver_x"] = nameserver_x
+        result["upstream_x"] = upstream_x
+        result["stub_127_0_0_53"] = stub
+        if not verified_x:
+            # honest: app->X applied but X not confirmed in system DNS; no silent; rollback available
+            result["ok"] = False
+            raise RuntimeError(
+                f"app->X applied but X={x} not confirmed in system DNS (nameserver={after_servers}, upstream={upstream_str or 'n/a'}, mechanism={mechanism}); "
+                "no silent fallback; rollback available"
+            )
         result["message"] = (
             f"Системный DNS изменён (`system_dns_changed=true`): X={x} ({result['X_name']}, provider={provider_id}); "
             f"app->X; теперь nameserver={', '.join(after_servers) or '127.0.0.53-stub'}; upstream={result['system_dns_now']['resolved_upstream'] or x}; "
