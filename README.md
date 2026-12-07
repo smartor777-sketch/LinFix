@@ -4,7 +4,7 @@
 
 Поставил `.deb`, открыл окно, нажал «Далее». Внутри — управляемая связка **zapret2 / nfqws2** + **TgWsProxy** + **DNS** (проверка, per-site `nfqws2 + mdig`, и отдельная смена системного DNS).
 
-Версия: **`1.0.15`**. Одно окно (GTK3) + CLI + `linfix-helper`, иконка в трее.
+Одно окно (GTK3) + CLI + `linfix-helper`, иконка в трее.
 
 ---
 
@@ -12,11 +12,11 @@
 
 ```bash
 # Debian/Ubuntu и др. .deb-системы
-sudo apt install ./linfix_1.0.15_all.deb      # или: sudo dpkg -i linfix_1.0.15_all.deb && sudo apt -f install
+sudo apt install ./linfix_X_all.deb      # или: sudo dpkg -i linfix_X_all.deb && sudo apt -f install
 # polkit/pkexec спрашивает пароль только для привилегированных шагов
 linfix-gui        # GTK-интерфейс   (или кнопка в меню приложений)
 linfix status     # CLI
-linfix --version  # -> linfix 1.0.15
+linfix --version  # -> linfix (текущая версия)
 ```
 
 Из исходников (без `.deb`): `PYTHONPATH=src python3 -m linfix.cli …`, `PYTHONPATH=src python3 -m linfix.gtk.main`, `pip install .`.
@@ -85,7 +85,7 @@ linfix --version  # -> linfix 1.0.15
 ## Сборка `.deb`
 
 ```bash
-sh packaging/build_deb.sh        # -> dist/linfix_1.0.15_all.deb
+sh packaging/build_deb.sh        # -> dist/linfix_X_all.deb
 ```
 
 ## CLI
