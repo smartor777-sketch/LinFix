@@ -686,15 +686,17 @@ class DnsScreen:
             raw = self.routing_custom_entry.get_text().strip()
         if not raw:
             raw = self.custom_entry.get_text()
+        raw = raw.strip()
         try:
             servers = dns.parse_servers(raw.replace("\n", " "))
         except ValueError as exc:
             common.error(
                 self.app,
                 _(
-                    "Неправильно введённый пользовательский DNS: {err}\n\n"
-                    "Нужен IPv4/IPv6 адрес; no silent system-DNS fallback; ничего не сохранено."
-                ).format(err=exc),
+                    "Неправильно введённый пользовательский DNS: {err}\n"
+                    "введённое (raw)={raw!r}; no silent system-DNS fallback; ничего не сохранено.\n\n"
+                    "Нужен IPv4/IPv6 адрес. Очистите поле и введите ровно один сервер, напр. `1.1.1.1` (без пробелов/невидимых символов)."
+                ).format(err=exc, raw=raw),
             )
             return
         if not servers:
