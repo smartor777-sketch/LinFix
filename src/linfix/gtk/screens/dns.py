@@ -290,7 +290,20 @@ class DnsScreen:
         )
 
 
-        # DNS provider list is available here too (not only in «Тестирование»).
+                # ⚠️ Красное предупреждение: риски + обязательная проверка в «DNS → Тестирование».
+        self.routing_risk_label = common.label("", wrap=True)
+        self.routing_risk_label.set_markup(
+            "<span foreground=\"red\"><b>"
+            + _("⚠️ Опасно: изменение системного DNS. "
+                "DNS-сервисы перед установкой в качестве системных ОБЯЗАТЕЛЬНО проверяйте в разделе «DNS» → «Тестирование». "
+                "Если Вы не уверены, что это необходимо сделать, то не делайте! "
+                "app→X меняет системный DNS ОС-wide (не nfqws2), не отменяет риски; без подтверждения ничего не применяется; есть backup/rollback; no silent.")
+            + "</b></span>"
+        )
+        self.routing_risk_label.get_style_context().add_class("banner-error")
+        common.pack(self.routing_box, self.routing_risk_label)
+
+# DNS provider list is available here too (not only in «Тестирование»).
         # Separate widget because GTK cannot parent one widget twice; selection
         # is synchronized with `provider_combo`.
         self.routing_provider_combo = Gtk.ComboBoxText()
@@ -318,6 +331,13 @@ class DnsScreen:
         self.save_custom_button.set_halign(Gtk.Align.START)
         self.save_custom_button.set_size_request(-1, -1)  # compact; no full-width
         common.pack(self.routing_box, self.save_custom_button)
+        # Custom DNS-сервер не из списка провайдеров (IPv4/IPv6, через пробел/запятую/новую строку).
+        self.routing_custom_entry = common.entry()
+        self.routing_custom_entry.set_placeholder_text(_("Свой DNS-сервер(ы) IPv4/IPv6 не из списка"))
+        self.routing_custom_entry.set_hexpand(False)
+        self.routing_custom_entry.set_halign(Gtk.Align.START)
+        self.routing_custom_entry.set_size_request(420, -1)
+        common.pack(self.routing_box, self.routing_custom_entry)
 
 
 
@@ -325,15 +345,23 @@ class DnsScreen:
 
         # stage-5-style app->X (system DNS -> one third-party X=9.9.9.9, MVP; NOT silent; NOT route-all;
         # NOT nfqws2 system DNS; backup+rollback; explicit confirm; needs root/helper). NOT stage-4.1 nfqws2.
+        self.apply_system_dns_x_explain = common.label(
+            _("Применить DNS-сервис X как системный DNS: сначала проверяется X (check_provider, раздел «DNS» → «Тестирование»), "
+               "затем после подтверждения записывается nameserver X / dns-nameservers X (app→X). "
+               "Только один DNS X, без silent fallback; `nfqws2 system DNS not changed`; `apply_all=false`; backup + rollback; "
+               "`system_dns_changed`; нужны права (root/pkexec). Ничего не применяется без явного подтверждения."),
+            wrap=True,
+        )
+        common.pack(self.routing_box, self.apply_system_dns_x_explain)
         self.apply_system_dns_x_button = common.button(
-            _("⚠️ Сменить DNS app→X (explicit, Design-1)"), lambda _: self.apply_system_dns_x()
+            _("⚠️ Сменить системный DNS → X (app→X, подтверждение)"), lambda _: self.apply_system_dns_x()
         )
         self.apply_system_dns_x_button.set_hexpand(False)
         self.apply_system_dns_x_button.set_halign(Gtk.Align.START)
         common.pack(self.routing_box, self.apply_system_dns_x_button)
 
         self.scope_label = common.label(
-            _("Область: только Zapret-listed domains; TgWsProxy/CF-прокси исключены; системный DNS не меняется."),
+            _("Область: per-site Zapret-listed domains (`scope=zapret_only`); TgWsProxy/CF-прокси исключены; `nfqws2 system DNS not changed`; `apply_all=false`; системный DNS меняется ТОЛЬКО отдельной кнопкой app→X с явным подтверждением (`system_dns_changed`); не route-all."),
             wrap=True,
         )
         common.pack(self.routing_box, self.scope_label)
@@ -423,7 +451,9 @@ class DnsScreen:
             provider_id = self.routing_provider_combo.get_active_id() or "quad9"
             if provider_id in (dns.SYSTEM_PROVIDER, None):
                 provider_id = "quad9"  # app→X требует сторонний X; по умолчанию quad9 (9.9.9.9)
-            custom_server = self.custom_entry.get_text().strip() if provider_id == dns.CUSTOM_PROVIDER else ""
+            custom_server = ""
+            if provider_id == dns.CUSTOM_PROVIDER:
+                custom_server = self.routing_custom_entry.get_text().strip() or self.custom_entry.get_text().strip()
             return api.apply_system_dns_x(
                 provider_id=provider_id,
                 test_domain="rutracker.org",
