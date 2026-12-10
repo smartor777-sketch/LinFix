@@ -1202,10 +1202,10 @@ def action_youtube_test(
 
     from . import videocheck, youtube
 
-    raw = str(getattr(args, "profiles", "") or "alt9,alt11")
+    raw = str(getattr(args, "profiles", "") or ",".join(youtube.PROFILES))
     profiles = [item.strip().lower() for item in raw.split(",") if item.strip()]
     if not profiles:
-        profiles = ["alt9", "alt11"]
+        profiles = list(youtube.PROFILES)
     for profile in profiles:
         if profile not in youtube.PROFILES:
             return 2, {"ok": False, "error": f"неизвестный профиль: {profile}"}

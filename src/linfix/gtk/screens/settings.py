@@ -106,13 +106,14 @@ class SettingsScreen:
         attach(9, self.autostart_switch, _("Автозапуск TgWsProxy"))
         attach(10, self.zapret2_switch, _("Автозапуск Zapret2"))
 
-        # Профиль YouTube — отдельный переключатель ALT9/ALT11. Меняем только
+        # Профиль YouTube — отдельный переключатель ALT9/ALT11/GooglevideoWS. Меняем только
         # по кнопке: переключение перезапускает zapret2.
         self.youtube_combo = Gtk.ComboBoxText()
         for profile_id, text in (
             ("off", _("Выключен")),
             ("alt9", _("ALT9 — hostfakesplit (рекомендуется)")),
             ("alt11", _("ALT11 — fake + multisplit (резерв)")),
+            ("googlevideows", _("GooglevideoWS — wssize + multidisorder")),
         ):
             self.youtube_combo.append(profile_id, text)
         self.youtube_status = common.label("", wrap=True)
@@ -126,7 +127,7 @@ class SettingsScreen:
             _("Проверить видео"), lambda _: self.check_youtube_video()
         )
         self.youtube_test_button = common.button(
-            _("Сравнить ALT9/ALT11"), lambda _: self.test_youtube_profiles()
+            _("Сравнить ALT9 / ALT11 / GooglevideoWS"), lambda _: self.test_youtube_profiles()
         )
         yt_buttons = Gtk.FlowBox()
         yt_buttons.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -146,8 +147,9 @@ class SettingsScreen:
             _(
                 "Проверка идёт по текущему применённому профилю. "
                 "Чтобы проверить выбранный в списке: нажмите «Применить YouTube», "
-                "затем «Проверить видео». «Сравнить ALT9/ALT11» временно применяет "
-                "оба профиля, проверяет реальное видео и возвращает исходный профиль."
+                "затем «Проверить видео». «Сравнить ALT9 / ALT11 / GooglevideoWS» "
+                "временно применяет профили, проверяет реальное видео и возвращает "
+                "исходный профиль или оставляет лучший."
             ),
             wrap=True,
         )
@@ -299,7 +301,7 @@ class SettingsScreen:
             self.youtube_status.set_text(_("Не удалось прочитать: {err}").format(err=exc))
             return
         profile = str(report.get("profile") or "off")
-        if profile in {"alt9", "alt11", "off"}:
+        if profile in {"alt9", "alt11", "googlevideows", "off"}:
             self.youtube_combo.set_active_id(profile)
         self._saved_youtube = profile
         self.youtube_quic_drop_switch.set_active(bool(report.get("quic_drop")))
@@ -338,7 +340,7 @@ class SettingsScreen:
                 detail = payload.get("error") if isinstance(payload, dict) else str(payload)
                 common.message(self.app, detail or _("Не удалось применить профиль YouTube"))
             else:
-                label = {"alt9": "ALT9", "alt11": "ALT11", "off": _("выключен")}.get(profile, profile)
+                label = {"alt9": "ALT9", "alt11": "ALT11", "googlevideows": "GooglevideoWS", "off": _("выключен")}.get(profile, profile)
                 extra = _("; QUIC-off включён") if quic_drop and str(profile) != "off" else ""
                 common.toast(self.app, _("Профиль YouTube: {profile}{extra}").format(profile=label, extra=extra))
             self._load_youtube()
@@ -383,14 +385,14 @@ class SettingsScreen:
             flags=Gtk.DialogFlags.MODAL,
             message_type=Gtk.MessageType.QUESTION,
             buttons=Gtk.ButtonsType.OK_CANCEL,
-            text=_("Сравнить ALT9 и ALT11 по реальному видео?"),
+            text=_("Сравнить ALT9, ALT11 и GooglevideoWS по реальному видео?"),
         )
         dialog.format_secondary_text(
             _(
                 "LinFix временно применит ALT9, перезапустит zapret2, проверит "
-                "реальный видеопоток, затем повторит для ALT11 и вернёт исходный "
-                "профиль. Это займёт около минуты. Сохранить лучший профиль "
-                "после сравнения?"
+                "реальный видеопоток, повторит для ALT11 и GooglevideoWS, затем "
+                "вернёт исходный профиль. Это займёт около полторы минуты. Сохранить "
+                "лучший профиль после сравнения?"
             )
         )
         dialog.add_button(_("Сравнить и оставить лучший"), Gtk.ResponseType.YES)
@@ -409,7 +411,7 @@ class SettingsScreen:
 
         def done(result) -> None:
             self.youtube_test_button.set_sensitive(True)
-            self.youtube_test_button.set_label(_("Сравнить ALT9/ALT11"))
+            self.youtube_test_button.set_label(_("Сравнить ALT9 / ALT11 / GooglevideoWS"))
             code, payload = result if isinstance(result, tuple) else (1, {})
             if not isinstance(payload, dict):
                 common.message(self.app, _("Неожиданный ответ сравнения профилей"))
@@ -448,7 +450,7 @@ class SettingsScreen:
 
         def failed(exc: Exception) -> None:
             self.youtube_test_button.set_sensitive(True)
-            self.youtube_test_button.set_label(_("Сравнить ALT9/ALT11"))
+            self.youtube_test_button.set_label(_("Сравнить ALT9 / ALT11 / GooglevideoWS"))
             common.message(self.app, _("Ошибка сравнения профилей: {err}").format(err=exc))
             self._load_youtube()
 

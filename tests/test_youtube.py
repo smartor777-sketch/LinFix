@@ -73,6 +73,46 @@ class YouTubeProfileTests(unittest.TestCase):
         self.assertIn("--hostlist-domains=googlevideo.com", rules[1])
         self.assertIn("hostfakesplit:host=www.google.com", rules[1])
 
+    def test_googlevideows_rule_uses_flowseal_wssize_retry(self) -> None:
+        rules = youtube.rule_lines("googlevideows")
+        self.assertEqual(len(rules), 4)
+        self.assertTrue(all("\n" not in line for line in rules))
+        self.assertIn("wssize-compensate.lua", rules[0])
+        self.assertIn("wssize-retry.lua", rules[1])
+        self.assertEqual(rules[2], "--ipcache-hostname=1")
+        rule = rules[-1]
+        self.assertIn("--name=GooglevideoWS", rule)
+        self.assertIn("--filter-tcp=443", rule)
+        self.assertIn("--hostlist-domains=googlevideo.com", rule)
+        self.assertIn("--payload=all", rule)
+        self.assertIn("--in-range=-s1", rule)
+        self.assertIn("--lua-desync=wssize_first_retry", rule)
+        self.assertIn("--lua-desync=wssize_compensate", rule)
+        self.assertIn("--in-range=x", rule)
+        self.assertIn("--lua-desync=wssize:wsize=1:scale=1", rule)
+        self.assertIn("--payload=tls_client_hello", rule)
+        self.assertIn("--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero", rule)
+        self.assertIn("--new", rule)
+        self.assertNotIn("yt_fake_tls", rule)
+        self.assertTrue(rules[0].startswith("--lua-init=@"))
+        self.assertTrue(rules[1].startswith("--lua-init=@"))
+
+    def test_googlevideows_replaces_and_off_removes_support_lines(self) -> None:
+        self.set("alt11")
+        self.set("googlevideows")
+        lines = self.opts()
+        self.assertEqual(sum("wssize-compensate.lua" in line for line in lines), 1)
+        self.assertEqual(sum("wssize-retry.lua" in line for line in lines), 1)
+        self.assertEqual(sum("name=GooglevideoWS" in line for line in lines), 1)
+        self.assertFalse(any(youtube.RULE_MARKERS["alt11"] in line for line in lines))
+
+        result = self.set("off")
+        self.assertTrue(result["changed"])
+        text = self.config.read_text(encoding="utf-8")
+        self.assertNotIn("name=GooglevideoWS", text)
+        self.assertNotIn("wssize-compensate.lua", text)
+        self.assertNotIn("wssize-retry.lua", text)
+
     def test_quic_drop_rule_is_targeted(self) -> None:
         rule = youtube.quic_drop_rule("alt9")
         self.assertIn("--filter-udp=443 --filter-l7=quic --hostlist-domains=youtube.com,", rule)
@@ -85,6 +125,7 @@ class YouTubeProfileTests(unittest.TestCase):
     def test_validate_profile(self) -> None:
         self.assertEqual(youtube.validate_profile("on"), "alt9")
         self.assertEqual(youtube.validate_profile(" ALT11 "), "alt11")
+        self.assertEqual(youtube.validate_profile("GooglevideoWS"), "googlevideows")
         self.assertEqual(youtube.validate_profile("off"), "off")
         with self.assertRaises(youtube.UnknownProfile):
             youtube.rule_line("g.co")
@@ -190,13 +231,27 @@ class YouTubeProfileTests(unittest.TestCase):
         self.assertEqual(result["best_profile"], "alt9")
         call.assert_called_once_with(
             "youtube.test",
-            ["--profiles", "alt9,alt11", "--timeout", "7", "--apply-best"],
+            ["--profiles", "alt9,alt11,googlevideows", "--timeout", "7", "--apply-best"],
+            timeout=180,
+        )
+
+    def test_youtube_profiles_can_select_explicit_candidates(self) -> None:
+        with mock.patch.object(api.util, "run_helper", return_value=(0, {"ok": True})) as call:
+            code, _result = api.test_youtube_profiles(
+                timeout=9,
+                apply_best=True,
+                profiles=["alt9", "googlevideows"],
+            )
+        self.assertEqual(code, 0)
+        call.assert_called_once_with(
+            "youtube.test",
+            ["--profiles", "alt9,googlevideows", "--timeout", "9", "--apply-best"],
             timeout=180,
         )
 
     def test_cli_accepts_profiles(self) -> None:
         parser = cli.build_parser()
-        for name in ("alt9", "alt11", "off"):
+        for name in ("alt9", "alt11", "googlevideows", "off"):
             args = parser.parse_args(["youtube", name])
             self.assertEqual(args.youtube_command, name)
         args = parser.parse_args(["youtube", "test", "--apply-best", "--timeout", "9"])

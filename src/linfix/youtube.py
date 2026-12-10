@@ -1,4 +1,4 @@
-"""YouTube-профили zapret2: ALT9 (hostfakesplit) и ALT11 (fake+multisplit).
+"""YouTube-профили zapret2: ALT9, ALT11, GooglevideoWS.
 
 На части российских провайдеров общий профиль ``multisplit`` открывает
 ``google.com``, но не ``youtube.com``/``youtubei.googleapis.com``. Рабочие
@@ -12,8 +12,12 @@ Flowseal zapret-discord-youtube:
   если ТСПУ научится ломать именно ``hostfakesplit``. Для ``googlevideo.com``
   добавляется компаньон ALT9: на этом провайдере чистый ALT11 ломает
   локальный GGC (таймаут), а с компаньоном видео работает.
+* GooglevideoWS — отдельный optional `googlevideo.com` profile из Flowseal
+  YouTube WS (`ws-disorder`): `wssize`, `wssize_compensate`,
+  `wssize_first_retry`, `multidisorder`. Проверяется real video + speed;
+  может помочь загрузке ценой скорости.
 
-Профиль включается явно: ``linfix youtube alt9|alt11|off``. Имя профиля
+Профиль включается явно: ``linfix youtube alt9|alt11|googlevideows|off``. Имя профиля
 пишется в ``/var/lib/linfix/youtube-profile``; этот файл не трогают ни
 переустановка LinFix, ни обновление zapret2, поэтому helper и postinst.deb
 могут вернуть именно выбранный профиль.
@@ -35,9 +39,18 @@ STATE_PATH = Path("/var/lib/linfix/youtube-profile")
 LEGACY_STATE_PATH = Path("/var/lib/linfix/youtube-enabled")
 SERVICE = "zapret2"
 
-PROFILES: tuple[str, ...] = ("alt9", "alt11")
+PROFILES: tuple[str, ...] = ("alt9", "alt11", "googlevideows")
 OFF = "off"
 DEFAULT_PROFILE = "alt9"
+
+GOOGLEVIDEO_WS_PROFILE = "googlevideows"
+GOOGLEVIDEO_WS_NAME = "GooglevideoWS"
+GOOGLEVIDEO_WS_MARKER = f"name={GOOGLEVIDEO_WS_NAME}"
+GOOGLEVIDEO_WS_ACTION = "multidisorder:pos=1,midsld-1:ip_id=zero"
+
+_LUA_DIR = Path(__file__).resolve().parent / "data" / "lua"
+WSSIZE_COMPENSATE_LUA = _LUA_DIR / "wssize-compensate.lua"
+WSSIZE_RETRY_LUA = _LUA_DIR / "wssize-retry.lua"
 
 #: Уникальные куски нашего правила — по ним находим и заменяем строку.
 RULE_MARKERS: dict[str, str] = {
@@ -45,6 +58,7 @@ RULE_MARKERS: dict[str, str] = {
     # Только имя переменной: совпадает и с ошибочной формой из первой
     # сборки 0.6.21 (``yt_fake_tls@``), и с правильной (``yt_fake_tls:@``).
     "alt11": "yt_fake_tls",
+    GOOGLEVIDEO_WS_PROFILE: GOOGLEVIDEO_WS_MARKER,
 }
 
 QUIC_DROP_STATE_PATH = Path("/var/lib/linfix/youtube-quic-drop")
@@ -117,12 +131,40 @@ def _hostfakesplit_rule(domains: tuple[str, ...]) -> str:
     )
 
 
+def _googlevideows_support_lines() -> list[str]:
+    return [
+        f"--lua-init=@{WSSIZE_COMPENSATE_LUA}",
+        f"--lua-init=@{WSSIZE_RETRY_LUA}",
+        "--ipcache-hostname=1",
+    ]
+
+
+def _googlevideows_rule() -> str:
+    args = [
+        f"--name={GOOGLEVIDEO_WS_NAME}",
+        "--filter-tcp=443",
+        "--hostlist-domains=googlevideo.com",
+        "--payload=all",
+        "--in-range=-s1",
+        "--lua-desync=wssize_first_retry",
+        "--lua-desync=wssize_compensate",
+        "--in-range=x",
+        "--lua-desync=wssize:wsize=1:scale=1",
+        "--payload=tls_client_hello",
+        f"--lua-desync={GOOGLEVIDEO_WS_ACTION}",
+        "--new",
+    ]
+    return " ".join(args)
+
+
 def _youtube_hostlist_domains(profile: str) -> tuple[str, ...]:
     profile = validate_profile(profile)
     if profile == OFF:
         return ()
     if profile == "alt11":
         return ALT11_DOMAINS + VIDEO_DOMAINS
+    if profile == GOOGLEVIDEO_WS_PROFILE:
+        return VIDEO_DOMAINS
     return DOMAINS
 
 
@@ -165,6 +207,8 @@ def rule_lines(profile: str, *, quic_drop: bool = False) -> list[str]:
         raise UnknownProfile("у выключенного профиля нет правила")
     if profile == "alt9":
         lines = [_hostfakesplit_rule(DOMAINS)]
+    elif profile == GOOGLEVIDEO_WS_PROFILE:
+        lines = [*_googlevideows_support_lines(), _googlevideows_rule()]
     else:
         # ALT11 дословно повторяет YouTube-правило из general (ALT11).bat
         # Flowseal: tcp_ts=-600000 и seqovl_pattern с тем же blob'ом (681 байт).
@@ -215,11 +259,21 @@ def is_our_rule(line: str) -> bool:
     return any(marker in line for marker in RULE_MARKERS.values())
 
 
+def is_our_extra_line(line: str) -> bool:
+    """Дополнительные `lua-init`, добавленные для `GooglevideoWS`."""
+
+    return line in _googlevideows_support_lines()
+
+
+def is_our_line(line: str) -> bool:
+    return is_our_rule(line) or is_our_extra_line(line)
+
+
 def config_profile(text: str) -> str:
     """Профиль, найденный в конфиге, или ``off``."""
 
-    # ALT11 проверяем первым: в нём есть компаньон ALT9 для видео.
-    for profile in ("alt11", "alt9"):
+    # GooglevideoWS, ALT11 проверяем первыми: в ALT11 есть компаньон ALT9.
+    for profile in (GOOGLEVIDEO_WS_PROFILE, "alt11", "alt9"):
         if RULE_MARKERS[profile] in text:
             return profile
     return OFF
@@ -293,7 +347,7 @@ def set_profile(
     service: str = SERVICE,
     restart: bool = True,
 ) -> dict[str, object]:
-    """Включить ALT9/ALT11 или выключить профиль. Возвращает, что изменилось."""
+    """Включить ALT9 / ALT11 / GooglevideoWS или выключить профиль. Возвращает, что изменилось."""
 
     profile = validate_profile(profile)
     marker = Path(state_path)
@@ -313,8 +367,8 @@ def set_profile(
 
         text = config.read_text(encoding="utf-8")
         prefix, lines, suffix = _config_parts(text)
-        old = [line for line in lines if is_our_rule(line) or is_quic_drop_rule(line)]
-        lines = [line for line in lines if not is_our_rule(line) and not is_quic_drop_rule(line)]
+        old = [line for line in lines if is_our_line(line) or is_quic_drop_rule(line)]
+        lines = [line for line in lines if not is_our_line(line) and not is_quic_drop_rule(line)]
         new_rules = rule_lines(profile, quic_drop=quic_drop) if profile != OFF else []
         changed = old != new_rules
         lines[0:0] = new_rules

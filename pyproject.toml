@@ -24,7 +24,7 @@ linfix-mdig-wrapper = "linfix.mdig_wrapper:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-linfix = ["py.typed", "data/locale/**/*.mo", "data/icons/*.svg", "data/desktop/*.desktop", "data/help/*.md"]
+linfix = ["py.typed", "data/locale/**/*.mo", "data/icons/*.svg", "data/desktop/*.desktop", "data/help/*.md", "data/lua/*.lua", "data/lua/*.txt"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

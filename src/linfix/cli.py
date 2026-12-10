@@ -1344,7 +1344,9 @@ def cmd_youtube(args: argparse.Namespace) -> int:
     if args.youtube_command == "test":
         timeout = float(getattr(args, "timeout", videocheck.DEFAULT_TIMEOUT))
         apply_best = bool(getattr(args, "apply_best", False))
-        code, payload = api.test_youtube_profiles(timeout=timeout, apply_best=apply_best)
+        raw_profiles = str(getattr(args, "profiles", "") or "").strip()
+        profiles = [item.strip() for item in raw_profiles.split(",") if item.strip()] or None
+        code, payload = api.test_youtube_profiles(timeout=timeout, apply_best=apply_best, profiles=profiles)
         if getattr(args, "json", False):
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
@@ -1627,7 +1629,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=videocheck.DEFAULT_TIMEOUT,
         help="таймаут проверки, секунды",
     )
-    p_yt_test = youtube_sub.add_parser("test", help="сравнить ALT9 и ALT11 по реальному видео")
+    p_yt_test = youtube_sub.add_parser(
+        "test", help="сравнить ALT9, ALT11 и GooglevideoWS по реальному видео"
+    )
     p_yt_test.add_argument("--json", action="store_true", help="JSON для GUI")
     p_yt_test.add_argument(
         "--timeout",
@@ -1640,8 +1644,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="оставить лучший профиль после сравнения",
     )
+    p_yt_test.add_argument(
+        "--profiles",
+        default="",
+        help="список profiles через запятую; по умолчанию alt9,alt11,googlevideows",
+    )
     youtube_sub.add_parser("alt9", help="hostfakesplit + ts (рекомендуемый)")
     youtube_sub.add_parser("alt11", help="fake ClientHello + multisplit (резерв)")
+    youtube_sub.add_parser("googlevideows", help="Flowseal GooglevideoWS: wssize + multidisorder")
     youtube_sub.add_parser("on", help="синоним alt9")
     youtube_sub.add_parser("off", help="убрать профиль из конфига")
 

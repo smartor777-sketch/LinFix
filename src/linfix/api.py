@@ -948,24 +948,34 @@ def check_youtube_video(
     return videocheck.probe_report(timeout=timeout)
 
 
+YOUTUBE_TEST_PROFILES: tuple[str, ...] = ("alt9", "alt11", "googlevideows")
+
+
 def test_youtube_profiles(
     *,
     timeout: float = videocheck.DEFAULT_TIMEOUT,
     apply_best: bool = False,
+    profiles: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[int, dict[str, object]]:
-    """Сравнить ALT9/ALT11 реальной видео-проверкой (root через helper)."""
+    """Сравнить YouTube-профили реальной видео-проверкой (root через helper).
 
+    По умолчанию проверяет ``ALT9``, ``ALT11`` и ``GooglevideoWS``.
+    Можно передать явный список profiles; исходный профиль будет восстановлен,
+    а при ``apply_best`` применён лучший.
+    """
+
+    selected_profiles = list(profiles) if profiles else list(YOUTUBE_TEST_PROFILES)
     try:
         code, payload = util.run_helper(
             "youtube.test",
             [
                 "--profiles",
-                "alt9,alt11",
+                ",".join(selected_profiles),
                 "--timeout",
                 str(timeout),
                 *(["--apply-best"] if apply_best else []),
             ],
-            timeout=max(180, int(timeout * 8) + 120),
+            timeout=max(180, int(timeout * len(selected_profiles)) + 120),
         )
     except util.NetfixError as exc:
         return EXIT_NO_RIGHTS, {"ok": False, "error": str(exc)}
