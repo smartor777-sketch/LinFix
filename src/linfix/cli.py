@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import __version__, api, cfdomains, cfprofile, doctor, guard, profiles, state, tgws, util, videocheck, youtube, zapret
+from . import __version__, api, cfdomains, cfprofile, doctor, ggc, guard, profiles, state, tgws, util, videocheck, youtube, zapret
 from .config import Config, ConfigError, load_config
 
 EXIT_OK = 0
@@ -1341,6 +1341,46 @@ def cmd_youtube(args: argparse.Namespace) -> int:
                 print(extra)
         return EXIT_OK if probe.get("ok") else EXIT_CHECK_FAILED
 
+    if args.youtube_command == "ggc":
+        timeout = float(getattr(args, "timeout", ggc.DEFAULT_TIMEOUT))
+        nodes = int(getattr(args, "nodes", ggc.DEFAULT_NODES))
+        report = ggc.probe_report(timeout=timeout, nodes=nodes)
+        if getattr(args, "json", False):
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        elif not report.get("ok"):
+            print(
+                "GGC: " + str(report.get("error") or "не удалось получить кластер"),
+                file=sys.stderr,
+            )
+        else:
+            mapping = dict(report.get("mapping") or {})
+            subnet = mapping.get("subnet") or "—"
+            sn = mapping.get("sn") or "n/a"
+            print(f"GGC-кластер: {mapping.get('cluster')} ({subnet}), sn: {sn}")
+            print(
+                f"Узлы: TLS OK {report.get('reachable')}/{report.get('total')}, "
+                f"DNS OK {report.get('dns_ok')}/{report.get('total')}"
+            )
+            rows: list[list[object]] = []
+            for node in report.get("nodes") or []:
+                status = ggc.STATUS_LABELS.get(
+                    str(node.get("status")), str(node.get("status"))
+                )
+                tls_ms = node.get("tls_ms")
+                rows.append(
+                    [
+                        node.get("rr"),
+                        node.get("host"),
+                        node.get("used_ip") or "—",
+                        status,
+                        f"{tls_ms} мс" if tls_ms is not None else "—",
+                    ]
+                )
+            _table(["rr", "имя", "IP", "статус", "TLS"], rows)
+        if not report.get("ok") or int(report.get("reachable") or 0) == 0:
+            return EXIT_CHECK_FAILED
+        return EXIT_OK
+
     if args.youtube_command == "test":
         timeout = float(getattr(args, "timeout", videocheck.DEFAULT_TIMEOUT))
         apply_best = bool(getattr(args, "apply_best", False))
@@ -1628,6 +1668,22 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=videocheck.DEFAULT_TIMEOUT,
         help="таймаут проверки, секунды",
+    )
+    p_yt_ggc = youtube_sub.add_parser(
+        "ggc", help="проверить GGC-кластер и узлы rrN (read-only)"
+    )
+    p_yt_ggc.add_argument("--json", action="store_true", help="JSON для GUI")
+    p_yt_ggc.add_argument(
+        "--timeout",
+        type=float,
+        default=ggc.DEFAULT_TIMEOUT,
+        help="таймаут DNS/TLS, секунды",
+    )
+    p_yt_ggc.add_argument(
+        "--nodes",
+        type=int,
+        default=ggc.DEFAULT_NODES,
+        help="сколько узлов rrN проверять (1..50)",
     )
     p_yt_test = youtube_sub.add_parser(
         "test", help="сравнить ALT9, ALT11 и GooglevideoWS по реальному видео"
