@@ -300,10 +300,14 @@ class AppTests(unittest.TestCase):
             patch(
                 "linfix.gtk.screens.settings.api.start_zapret", return_value=(0, "ok")
             ) as start_zapret,
+            patch("linfix.gtk.screens.common.message") as message,
         ):
             settings.save()
         start_tgws.assert_called_once_with(app.cfg)
         start_zapret.assert_called_once_with(app.cfg)
+        # Успешное сохранение дублируется модальным окном.
+        message.assert_called_once()
+        self.assertIn("Настройки сохранены", message.call_args.args[1])
         app.window.destroy()
 
     def test_window_state_event_iconified_hides(self) -> None:
@@ -585,6 +589,7 @@ class ModeStatusTests(unittest.TestCase):
             patch("linfix.gtk.screens.settings.api.set_zapret2_autostart", return_value=(0, "ok")),
             patch("linfix.gtk.screens.settings.api.start_tgws", return_value=(0, "ok")),
             patch("linfix.gtk.screens.settings.api.start_zapret", return_value=(0, "ok")),
+            patch("linfix.gtk.screens.common.message"),
         ):
             screen = SettingsScreen(app)
             screen.mode_combo.set_active_id("cli")
@@ -654,8 +659,9 @@ class LogsCopyTests(unittest.TestCase):
 
         with patch.object(
             Gtk.Clipboard, "get_for_display", return_value=FakeClipboard()
-        ):
+        ), patch("linfix.gtk.screens.common.message") as message:
             logs.copy_logs()
+        self.assertIn("Логи скопированы", message.call_args.args[1])
 
         self.assertEqual(captured["text"], text)
         # Длина должна покрывать весь текст в байтах, а не в символах.
@@ -1307,3 +1313,31 @@ class MessageCopyTests(unittest.TestCase):
         self.assertIn(("Копировать", Gtk.ResponseType.APPLY), dialog.buttons)
         self.assertTrue(dialog.destroyed)
         self.assertEqual(clipboard.copied, ("Ошибка теста ✓", len("Ошибка теста ✓".encode("utf-8"))))
+
+
+class ToastTests(unittest.TestCase):
+    def _app(self):
+        from unittest.mock import MagicMock
+        from types import SimpleNamespace
+
+        statusbar = MagicMock()
+        statusbar.get_context_id.return_value = 7
+        return SimpleNamespace(window=SimpleNamespace(statusbar=statusbar))
+
+    def test_toast_pushes_status_and_shows_modal(self) -> None:
+        from linfix.gtk.screens import common
+
+        app = self._app()
+        with patch.object(common, "message") as message:
+            common.toast(app, "zapret2 уже остановлена")
+        app.window.statusbar.push.assert_called_once_with(7, "zapret2 уже остановлена")
+        message.assert_called_once_with(app, "zapret2 уже остановлена")
+
+    def test_push_status_does_not_show_modal(self) -> None:
+        from linfix.gtk.screens import common
+
+        app = self._app()
+        with patch.object(common, "message") as message:
+            common.push_status(app, "⏳ Проверка…")
+        app.window.statusbar.push.assert_called_once_with(7, "⏳ Проверка…")
+        message.assert_not_called()

@@ -137,12 +137,21 @@ def table_from_store(
     return tree
 
 
-def toast(app, text: str) -> None:
+def push_status(app, text: str) -> None:
+    """Только строка статуса внизу окна — для промежуточных/служебных сообщений."""
+
     if app.window is not None:
         app.window.statusbar.push(
             app.window.statusbar.get_context_id("linfix"),
             text,
         )
+
+
+def toast(app, text: str) -> None:
+    """Уведомление: строка статуса внизу + модальное окно с тем же текстом."""
+
+    push_status(app, text)
+    message(app, text)
 
 
 #: Пороги, после которых сообщение показывается скроллируемым окном.
@@ -186,7 +195,7 @@ def message(app, text: str, *, message_type: "Gtk.MessageType" = None) -> None:
         copied = True
     dialog.destroy()
     if copied:
-        toast(app, _("Текст скопирован"))
+        push_status(app, _("Текст скопирован"))
 
 
 def error(app, text: str) -> None:
@@ -248,7 +257,7 @@ def scrollable_message(app, text: str, *, title: str | None = None, message_type
         copied = True
     dialog.destroy()
     if copied:
-        toast(app, _("Текст скопирован"))
+        push_status(app, _("Текст скопирован"))
 
 
 def screen_box(title: str, *children: Gtk.Widget, spacing: int = 12, margin: int = 16) -> Gtk.Box:

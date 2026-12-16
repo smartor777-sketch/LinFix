@@ -774,7 +774,9 @@ class DnsScreen:
         self.save_custom_button.set_sensitive(False)
         self.save_custom_button.set_label(_("⏳ Проверка и сохранение…"))
         self.status.set_text(_("⏳ Проверяю {n} DNS-сервер(ов): {servers}…").format(n=len(servers), servers=", ".join(servers)))
-        common.toast(self.app, _("⏳ Проверка и сохранение DNS-провайдера…"))
+        # Промежуточная строка на время проверки: модальное окно с «⏳»
+        # заблокировало бы запуск фоновой проверки до нажатия OK.
+        common.push_status(self.app, _("⏳ Проверка и сохранение DNS-провайдера…"))
 
         def restore_button() -> None:
             self.save_custom_button.set_sensitive(True)
