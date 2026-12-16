@@ -234,11 +234,13 @@ def detect_zapret(service: str | None = None) -> ZapretInfo:
         install_dir = "/opt/zapret2" if flavor == "zapret2" else "/opt/zapret"
 
     nft_table = DEFAULT_NFT_TABLES.get(flavor) if flavor else None
-    found = active or process is not None
+    # found — это «установка обнаружена», а не «служба прямо сейчас работает»:
+    # после stop юнит остаётся на месте, и stop/restart/status должны его видеть.
+    found = bool(existing_units) or process is not None
 
-    if found and process is None:
+    if active and process is None:
         warnings.append("служба активна, но процесс nfqws не найден в /proc")
-    if found and not parsed.hostlists:
+    if process is not None and not parsed.hostlists:
         warnings.append("в аргументах nfqws не найден --hostlist")
 
     return ZapretInfo(

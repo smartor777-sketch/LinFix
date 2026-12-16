@@ -170,9 +170,73 @@ class StartZapretTests(unittest.TestCase):
         self.assertIn("no rights", msg)
 
 
+class StopRestartZapretTests(unittest.TestCase):
+    def _info(self, **overrides):
+        base = dict(
+            found=True, service="zapret2", active=True, pid=1234, install_dir="/opt/zapret2"
+        )
+        base.update(overrides)
+        return SimpleNamespace(**base)
+
+    def test_stop_when_already_stopped_is_noop(self) -> None:
+        info = self._info(active=False, pid=None)
+        with patch("linfix.api.zapret.detect_zapret", return_value=info), patch(
+            "linfix.api.util.run_helper"
+        ) as run_helper:
+            code, msg = api.stop_zapret(Config())
+        self.assertEqual(code, api.EXIT_OK)
+        self.assertIn("уже остановлена", msg)
+        run_helper.assert_not_called()
+
+    def test_stop_active_uses_helper(self) -> None:
+        info = self._info()
+        with patch("linfix.api.zapret.detect_zapret", return_value=info), patch(
+            "linfix.api.util.run_helper", return_value=(0, {"ok": True})
+        ) as run_helper, patch("linfix.api.util.run", return_value=_cp("inactive")), patch(
+            "linfix.api.zapret.find_nfqws_processes", return_value=[]
+        ), patch("linfix.api.time.sleep"):
+            code, msg = api.stop_zapret(Config())
+        self.assertEqual(code, api.EXIT_OK)
+        self.assertIn("остановлена", msg)
+        run_helper.assert_called_once_with("zapret.stop", ["--service", "zapret2"])
+
+    def test_restart_after_stop_works_via_helper(self) -> None:
+        info = self._info(active=False, pid=None)
+        with patch("linfix.api.zapret.detect_zapret", return_value=info), patch(
+            "linfix.api.util.run_helper", return_value=(0, {"ok": True})
+        ) as run_helper, patch("linfix.api.util.run", return_value=_cp("active")), patch(
+            "linfix.api.zapret.find_nfqws_processes", return_value=[(1, ["/opt/zapret2/nfq2/nfqws2"])]
+        ):
+            code, msg = api.restart_zapret(Config())
+        self.assertEqual(code, api.EXIT_OK)
+        self.assertIn("restarted zapret2", msg)
+        run_helper.assert_called_once_with("zapret.restart", ["--service", "zapret2"])
+
+    def test_restart_not_installed(self) -> None:
+        info = self._info(found=False, active=False, pid=None, service="")
+        with patch("linfix.api.zapret.detect_zapret", return_value=info), patch(
+            "linfix.api.util.run_helper"
+        ) as run_helper:
+            code, msg = api.restart_zapret(Config())
+        self.assertEqual(code, api.EXIT_NOT_INSTALLED)
+        self.assertEqual(msg, "zapret не найден")
+        run_helper.assert_not_called()
+
+    def test_restart_helper_error(self) -> None:
+        info = self._info(active=False, pid=None)
+        with patch("linfix.api.zapret.detect_zapret", return_value=info), patch(
+            "linfix.api.util.run_helper", return_value=(5, {"ok": False, "state": "inactive"})
+        ):
+            code, msg = api.restart_zapret(Config())
+        self.assertEqual(code, 5)
+        self.assertEqual(msg, "inactive")
+
+
 class InstallZapret2Tests(unittest.TestCase):
     def test_already_installed(self) -> None:
-        info = SimpleNamespace(found=True, service="zapret2", install_dir="/opt/zapret2")
+        info = SimpleNamespace(
+            found=True, service="zapret2", install_dir="/opt/zapret2", active=True
+        )
         with patch("linfix.api.zapret.detect_zapret", return_value=info), patch(
             "linfix.api.util.run_helper"
         ) as run_helper:
@@ -182,8 +246,10 @@ class InstallZapret2Tests(unittest.TestCase):
         self.assertTrue(payload["installed"])
 
     def test_install_via_helper(self) -> None:
-        missing = SimpleNamespace(found=False, service="", install_dir="")
-        found = SimpleNamespace(found=True, service="zapret2", install_dir="/opt/zapret2")
+        missing = SimpleNamespace(found=False, service="", install_dir="", active=False)
+        found = SimpleNamespace(
+            found=True, service="zapret2", install_dir="/opt/zapret2", active=True
+        )
         with patch(
             "linfix.api.zapret.detect_zapret", side_effect=[missing, found]
         ), patch("linfix.api.util.run_helper", return_value=(0, {"ok": True})) as run_helper:

@@ -4,6 +4,7 @@ import shlex
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from linfix import zapret
 
@@ -260,3 +261,33 @@ class ProfileTests(unittest.TestCase):
 
     def test_missing_config(self) -> None:
         self.assertEqual(zapret.read_profiles("/nonexistent/config"), [])
+
+
+class DetectStoppedTests(unittest.TestCase):
+    def _systemctl(self, verb: str, unit: str) -> tuple[int, str]:
+        if verb == "is-active":
+            return 3, "inactive"
+        if verb == "is-enabled":
+            return 0, "enabled"
+        return 1, ""
+
+    def test_stopped_but_installed_is_found(self) -> None:
+        # После «Остановить Zapret2» процесса нет, служба inactive, но юнит
+        # на месте: статус и кнопки stop/restart должны видеть установку.
+        with patch.object(zapret, "find_nfqws_processes", return_value=[]), patch.object(
+            zapret, "unit_exists", side_effect=lambda unit: unit == "zapret2"
+        ), patch.object(zapret, "_systemctl", side_effect=self._systemctl):
+            info = zapret.detect_zapret("zapret2")
+        self.assertTrue(info.found)
+        self.assertFalse(info.active)
+        self.assertEqual(info.service, "zapret2")
+        self.assertEqual(info.install_dir, "/opt/zapret2")
+        self.assertEqual(info.warnings, ())
+
+    def test_no_unit_and_no_process_is_not_found(self) -> None:
+        with patch.object(zapret, "find_nfqws_processes", return_value=[]), patch.object(
+            zapret, "unit_exists", return_value=False
+        ), patch.object(zapret, "_systemctl", side_effect=lambda verb, unit: (1, "")):
+            info = zapret.detect_zapret("zapret2")
+        self.assertFalse(info.found)
+        self.assertFalse(info.active)

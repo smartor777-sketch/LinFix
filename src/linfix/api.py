@@ -152,6 +152,10 @@ def stop_zapret(cfg: Config, *, check: bool = True) -> tuple[int, str]:
         return EXIT_NOT_INSTALLED, "zapret не найден"
 
     service = info.service or cfg.zapret.service
+    # Повторное нажатие «Остановить» после остановки — не ошибка и не повод
+    # лишний раз спрашивать пароль.
+    if not info.active and info.pid is None:
+        return EXIT_OK, f"{service} уже остановлена"
     try:
         code, payload = util.run_helper("zapret.stop", ["--service", service])
     except util.NetfixError as exc:
@@ -184,16 +188,21 @@ def stop_tgws(cfg: Config) -> tuple[int, str]:
 
 
 def restart_zapret(cfg: Config, *, check: bool = True) -> tuple[int, str]:
-    """Перезапустить zapret. Возвращает (код, детали)."""
+    """Перезапустить zapret через helper (root). Возвращает (код, детали)."""
 
     info = zapret.detect_zapret(cfg.zapret.service)
     if not info.found:
         return EXIT_NOT_INSTALLED, "zapret не найден"
 
     service = info.service or cfg.zapret.service
-    completed = util.run(["systemctl", "restart", service], check=False, timeout=40)
-    if completed.returncode != 0:
-        return EXIT_ERROR, f"systemctl restart {service} завершился с кодом {completed.returncode}"
+    try:
+        code, payload = util.run_helper("zapret.restart", ["--service", service])
+    except util.NetfixError as exc:
+        return EXIT_NO_RIGHTS, str(exc)
+    if code != 0:
+        return code, str(
+            payload.get("error") or payload.get("state") or f"ошибка перезапуска {service}"
+        )
 
     if check:
         is_active = util.run(["systemctl", "is-active", service], check=False, timeout=10)
@@ -585,7 +594,7 @@ def install_zapret2(cfg: Config) -> tuple[int, dict[str, object]]:
     """
 
     info = zapret.detect_zapret("zapret2")
-    if info.found and info.service:
+    if info.found and info.service and info.active:
         return EXIT_OK, {
             "ok": True,
             "installed": True,
@@ -612,13 +621,13 @@ def install_zapret2(cfg: Config) -> tuple[int, dict[str, object]]:
         return code, payload
 
     after = zapret.detect_zapret("zapret2")
-    if not after.found:
+    if not after.active:
         start_zapret(cfg)
         after = zapret.detect_zapret("zapret2")
     payload["installed"] = after.found
     payload["service"] = after.service or "zapret2"
     payload["install_dir"] = after.install_dir
-    if not after.found:
+    if not after.active:
         payload["ok"] = False
         payload["error"] = "zapret2 установлен, но служба не запущена"
         return EXIT_CHECK_FAILED, payload
