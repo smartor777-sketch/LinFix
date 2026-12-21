@@ -98,9 +98,9 @@ linfix setup
 
 ## 3. Диагностика
 
-### Режим «Диагностика TgWsProxy»
+### Режим «Диагностика Telegram»
 
-![Диагностика](screenshots/doctor.png)
+![Диагностика Telegram](screenshots/doctor.png)
 
 **Функция.** `doctor` `PASS` / `WARN` / `FAIL` + hints + details + copy. Checks `nfqws2`, `nft`, `fwmark`, `qnum`, `lua`, `hostlist`, `mdig`, `systemd`, `journal`, TgWsProxy, `CF`, `CF proxy`, `CF profile`, `CF memory`, `h2`, `H2`, `WS`, `DNS`, `DoH`, `IPv6`, VPN, `guard`. **`netdiag`:** Telegram DC, ping, DNS spoof vs DoH, media, verdict, recommendations, history; clear history. **Video check.** Clear IPv6 blackholes.
 

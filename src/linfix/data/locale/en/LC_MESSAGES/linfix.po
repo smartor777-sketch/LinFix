@@ -577,3 +577,6 @@ msgstr "• the working zapret profile for CF domains is bound to your list — 
 
 msgid "• если upstream сменит домены, медиа может перестать загружаться до ручного обновления hostlist."
 msgstr "• if upstream changes domains, media may stop loading until the hostlist is updated manually."
+
+msgid "Подбор стратегий (desync)"
+msgstr "Strategy picker (desync)"

@@ -21,7 +21,7 @@ class DoctorScreen:
         self.box = common.screen_box(_("Диагностика"))
 
         # --- Два режима экрана: широкие кнопки сверху ------------------------
-        # Диагностика TgWsProxy и подбор desync раньше были перемешаны на одной
+        # Диагностика Telegram и подбор desync раньше были перемешаны на одной
         # странице. Теперь под кнопками остаётся только содержимое выбранного
         # режима — так проще не потеряться в длинном списке проверок.
         self.mode_buttons = Gtk.Box(
@@ -30,12 +30,12 @@ class DoctorScreen:
         self.mode_buttons.set_homogeneous(True)
         self.mode_buttons.set_hexpand(True)
         self.tgws_mode_button = common.button(
-            _("Диагностика TgWsProxy"),
+            _("Диагностика Telegram"),
             lambda _: self.set_mode("tgws"),
             css_class="tab-button",
         )
         self.strategy_mode_button = common.button(
-            _("Подбор стратегий (decync)"),
+            _("Подбор стратегий (desync)"),
             lambda _: self.set_mode("strategy"),
             css_class="tab-button",
         )

@@ -1001,7 +1001,7 @@ class DoctorModeTests(unittest.TestCase):
         self.assertIs(children[2], screen.mode_stack)
         self.assertEqual(
             [b.get_label() for b in screen.mode_buttons.get_children()],
-            ["Диагностика TgWsProxy", "Подбор стратегий (decync)"],
+            ["Диагностика Telegram", "Подбор стратегий (desync)"],
         )
 
     def test_default_mode_is_tgws(self) -> None:

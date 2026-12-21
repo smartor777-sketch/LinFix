@@ -29,7 +29,7 @@ linfix --version  # -> linfix (текущая версия)
 
 - **Мастер настройки** — 5 шагов «Далее»: проверка системы → `zapret2` из GitHub → `TgWsProxy` из GitHub → CF-домены → автозапуск. Пароль только для привилегированных шагов (`pkexec`).
 - **Статус** — служба, `nfqws2`, `qnum`/`fwmark`, hostlist, TgWsProxy, порт/Telegram-ссылка.
-- **Диагностика** — doctor + **подбор стратегии desync** (`blockcheck2`, 3 шага, таблица найденных, «Применить выбранную» с backup; «Подбор» → подробный вывод/копия), `apply_strategy`.
+- **Диагностика** — два режима: **Диагностика Telegram** (DC, порты, DNS/DoH, медиа, MTProto через прокси, история прогонов) и **Подбор стратегий (desync)** (`blockcheck2`, 3 шага, проверка H2-телом 256 КБ, таблица найденных, «Применить выбранную» с backup), `apply_strategy`.
 - **DNS** — `check_provider`, `dns_protocol plain|dot|doh`, `provider` (`system`/`quad9`/`cloudflare`/`google`/`custom`...), `scope=zapret_only`, no silent; **Тестирование** + **Custom DNS routing**.
 - **TgWsProxy / Zapret** — списки доменов, hostlist, CF-домены, restart/stop.
 - **Настройки** — Zapret2/TgWsProxy start-stop, `Очистить логи`, копирование proxy-ссылки, guard, шрифт.
@@ -50,9 +50,9 @@ linfix --version  # -> linfix (текущая версия)
 
 ### Диагностика
 
-**Диагностика TgWsProxy**
+**Диагностика Telegram**
 
-[![Диагностика](docs/screenshots/doctor.png)](docs/screenshots/doctor.png)
+[![Диагностика Telegram](docs/screenshots/doctor.png)](docs/screenshots/doctor.png)
 
 **Подбор стратегий (desync)**
 
